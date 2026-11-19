@@ -37,6 +37,27 @@ Lancez `craftlink` depuis le même terminal, pour qu'il hérite de `FILMCRAFT_CO
 craftlink status
 ```
 
+## Windows (PowerShell)
+
+Installez Rust depuis https://rustup.rs (il demande aussi les Visual Studio C++ Build Tools), puis :
+
+```powershell
+cargo install --git https://github.com/ForetSereine/craftlink
+```
+
+Lancez les deux applis depuis **une seule** fenêtre PowerShell, pour que craftlink hérite du jeton :
+
+```powershell
+$env:FILMCRAFT_CONTROL_TOKEN = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) })
+$fc = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter filmcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$ec = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter effectcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+Start-Process $fc.FullName -ArgumentList '--control', '9876'
+Start-Process $ec.FullName -ArgumentList '--control', '9877'
+craftlink status
+```
+
+Si le pare-feu Windows pose la question, les applis n'écoutent que sur `127.0.0.1` : aucun accès depuis d'autres machines n'est nécessaire.
+
 ## Utilisation
 
 ### FilmCraft → EffectCraft

@@ -124,7 +124,7 @@ pub fn to_filmcraft(
     // Already imported and still read by the same item: FilmCraft only has to read the file again.
     if mode.is_none()
         && let Some(item) = link.fc_item
-        && matches!(fc.media_path(item), Ok(Some(p)) if p == rendered)
+        && matches!(fc.media_path(item), Ok(Some(p)) if same_path(&p, &rendered))
     {
         fc.refresh_changed()?;
         link.render = Some(rendered.clone());
@@ -171,6 +171,18 @@ pub fn default_render_dir() -> PathBuf {
     dirs::video_dir().or_else(dirs::data_dir).unwrap_or_else(std::env::temp_dir).join("craftlink")
 }
 
+/// Whether two paths name the same file, as each app may spell it differently
+/// (on Windows: `\\` or `/`, any letter case, a `\\?\\` prefix).
+fn same_path(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return x == y;
+    }
+    cfg!(windows) && a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
 /// A file name that is safe on all three systems.
 fn sanitize(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' }).collect();
@@ -189,5 +201,12 @@ mod tests {
         assert_eq!(super::sanitize("Title: intro/v2 "), "Title__intro_v2");
         assert_eq!(super::sanitize("***"), "___");
         assert_eq!(super::sanitize(""), "comp");
+    }
+
+    #[test]
+    fn same_path() {
+        assert!(super::same_path("/r/a.mov", "/r/a.mov"));
+        assert!(!super::same_path("/r/a.mov", "/r/b.mov"));
+        assert_eq!(super::same_path("C:/R/A.mov", "c:\\r\\a.mov"), cfg!(windows));
     }
 }

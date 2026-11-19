@@ -37,6 +37,27 @@ Run `craftlink` from the same terminal so it inherits `FILMCRAFT_CONTROL_TOKEN`.
 craftlink status
 ```
 
+## Windows (PowerShell)
+
+Install Rust from https://rustup.rs (it also asks for the Visual Studio C++ Build Tools), then:
+
+```powershell
+cargo install --git https://github.com/ForetSereine/craftlink
+```
+
+Start both apps from **one** PowerShell window, so craftlink inherits the token:
+
+```powershell
+$env:FILMCRAFT_CONTROL_TOKEN = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) })
+$fc = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter filmcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$ec = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter effectcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+Start-Process $fc.FullName -ArgumentList '--control', '9876'
+Start-Process $ec.FullName -ArgumentList '--control', '9877'
+craftlink status
+```
+
+If Windows Firewall asks, the apps only listen on `127.0.0.1`: no access from other machines is needed.
+
 ## Usage
 
 ### FilmCraft → EffectCraft
