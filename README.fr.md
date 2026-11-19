@@ -48,7 +48,8 @@ cargo install --git https://github.com/ForetSereine/craftlink
 Lancez les deux applis depuis **une seule** fenêtre PowerShell, pour que craftlink hérite du jeton :
 
 ```powershell
-$env:FILMCRAFT_CONTROL_TOKEN = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) })
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+$env:FILMCRAFT_CONTROL_TOKEN = -join ($b | ForEach-Object { '{0:x2}' -f $_ })
 $fc = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter filmcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 $ec = Get-ChildItem "$env:ProgramFiles\ArtCraft", "$env:LOCALAPPDATA\Programs" -Recurse -Filter effectcraft.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 Start-Process $fc.FullName -ArgumentList '--control', '9876'
