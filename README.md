@@ -69,9 +69,12 @@ In Claude Desktop's `claude_desktop_config.json`, with Claude closed:
 
 ### FilmCraft → Resolve
 
-FilmCraft writes its sequence as FCPXML and Resolve imports it: cuts, speed, position, scale, opacity, volume, their
-keyframes, markers and the dissolves of V1. Titles, effects, blend modes and transitions on other tracks stay behind:
-render those in EffectCraft first. Existing timelines are never changed; sending again makes another one.
+Each clip of the active sequence is placed on its own in a new Resolve timeline, then takes its speed (reversed too),
+zoom, position, rotation, opacity, volume and pan. Markers keep their names and get the closest color. craftlink then
+compares both timelines and lists what differs. Existing timelines are never changed; sending again makes another one.
+
+Titles, effects, blend modes, transitions and keyframes stay behind, and are listed: an animated value is kept as it
+starts. Render what matters in EffectCraft first. Needs Resolve 21.1 for the speeds.
 
 FilmCraft must let craftlink in (see below). When FilmCraft runs with `--control`, the MCP server needs its token too:
 add `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` to the block above.

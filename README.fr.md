@@ -72,10 +72,14 @@ quel Lua dans Resolve. Dans le `claude_desktop_config.json` de Claude Desktop, C
 
 ### FilmCraft → Resolve
 
-FilmCraft écrit sa séquence en FCPXML et Resolve l'importe : coupes, vitesse, position, échelle, opacité, volume,
-leurs images clés, repères et fondus de V1. Les titres, les effets, les modes de fusion et les transitions des autres
-pistes ne suivent pas : faites-en d'abord un rendu dans EffectCraft. Les timelines existantes ne sont jamais
-modifiées ; un nouvel envoi en crée une autre.
+Chaque clip de la séquence active est posé séparément dans une nouvelle timeline Resolve, puis reçoit sa vitesse
+(inversée comprise), son zoom, sa position, sa rotation, son opacité, son volume et sa balance. Les repères gardent
+leur nom et prennent la couleur la plus proche. craftlink compare ensuite les deux timelines et liste ce qui diffère.
+Les timelines existantes ne sont jamais modifiées ; un nouvel envoi en crée une autre.
+
+Les titres, les effets, les modes de fusion, les transitions et les images clés ne suivent pas, et sont listés : une
+valeur animée garde celle du début. Faites d'abord un rendu de l'essentiel dans EffectCraft. Il faut Resolve 21.1 pour
+les vitesses.
 
 FilmCraft doit laisser entrer craftlink (voir plus bas). S'il est lancé avec `--control`, le serveur MCP a aussi
 besoin de son jeton : ajoutez `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` au bloc ci-dessus.
