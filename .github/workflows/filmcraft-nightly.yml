@@ -1,14 +1,14 @@
 name: FilmCraft Nightly with agents (Windows)
 
 # Builds an unsigned, personal FilmCraft Nightly that agents and craftlink can drive in its window:
-# upstream FilmCraft at a pinned commit, plus patches/filmcraft-nightly-agents.patch.
+# the nightly-agents branch of ForetSereine/filmcraft, a fork without the ArtCraft logos.
 # Started by hand. Uses no secret and publishes nothing but this run's artifact.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: FilmCraft commit to build (the patch must still apply)
-        default: c4e987c11c3b06e9f2d337421b6697ce7bb081d0
+        description: Branch or commit of ForetSereine/filmcraft to build
+        default: nightly-agents
       tests:
         description: Run the Nightly start-up tests first (compiles most of the app twice)
         type: boolean
@@ -31,11 +31,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: craftlink
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: storytold/filmcraft
+          repository: ForetSereine/filmcraft
           ref: ${{ inputs.ref }}
           path: filmcraft
           persist-credentials: false
@@ -54,15 +50,13 @@ jobs:
           ref: ${{ steps.pins.outputs.fonts }}
           path: craft-fonts
           persist-credentials: false
-      - name: Apply the patch
+      - name: Name the build
         shell: bash
         working-directory: filmcraft
-        # Committed, so the version the app reports names the patched source, not upstream's.
+        # The fork must hold no ArtCraft logo: their licence forbids them in a published modified version.
         run: |
           set -euo pipefail
-          git apply --check --ignore-whitespace ../craftlink/patches/filmcraft-nightly-agents.patch
-          git apply --ignore-whitespace ../craftlink/patches/filmcraft-nightly-agents.patch
-          git -c user.name=craftlink -c user.email=craftlink@localhost commit -qam "Let agents use the Nightly window (craftlink patch)"
+          test ! -e docs/brand
           sha=$(git rev-parse HEAD)
           date=$(date -u +%Y-%m-%d)
           base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([0-9.]*\).*/\1/p' Cargo.toml | head -1)
@@ -102,7 +96,6 @@ jobs:
           mkdir out
           cp target/x86_64-pc-windows-msvc/release/{filmcraft,filmcraft-cli}.exe out/
           cp filmcraft/LICENSE-MIT filmcraft/LICENSE-APACHE filmcraft/NOTICE filmcraft/ATTRIBUTION.md out/
-          cp craftlink/patches/filmcraft-nightly-agents.patch out/
           for f in craft-fonts/fonts/*/OFL.txt; do cp "$f" "out/OFL-$(basename "$(dirname "$f")").txt"; done
           (cd out && sha256sum *.exe | tee SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

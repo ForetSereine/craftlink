@@ -136,15 +136,15 @@ If Windows Firewall asks, the apps only listen on `127.0.0.1`: no access from ot
 
 ## FilmCraft Nightly
 
-Upstream FilmCraft Nightly refuses agents and `--control`. `patches/filmcraft-nightly-agents.patch`
-lifts that for a build of your own:
+Upstream FilmCraft Nightly refuses agents and `--control`. The [`nightly-agents` branch of my fork](https://github.com/ForetSereine/filmcraft/tree/nightly-agents)
+lifts that (`patches/filmcraft-nightly-agents.patch` is the same change alone, for upstream's source):
 
 - `--control <port>` works when given explicitly, still with a token;
 - **Let AI agents use this window** is available, off by default, and kept in the Nightly's own profile.
 
-The **FilmCraft Nightly with agents (Windows)** workflow (Actions tab, *Run workflow*) builds it with
-the matching `filmcraft-cli.exe` and leaves both in the run's artifact. The build is unsigned and is not
-an ArtCraft release. Copy a project before opening it in a Nightly.
+The **FilmCraft Nightly with agents (Windows)** workflow (Actions tab, *Run workflow*) builds that branch with
+the matching `filmcraft-cli.exe` and leaves both in the run's artifact. The build is unsigned, unofficial
+and carries no ArtCraft logo. Copy a project before opening it in a Nightly.
 
 craftlink takes the stable app first, then `--control`, then the Nightly. `--channel nightly` accepts
 only a Nightly that lets agents in; for one started with `--control`, give its address with `--fc`.

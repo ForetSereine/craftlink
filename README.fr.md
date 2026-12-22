@@ -142,15 +142,15 @@ Si le pare-feu Windows pose la question, les applis n'écoutent que sur `127.0.0
 
 ## FilmCraft Nightly
 
-La Nightly officielle de FilmCraft refuse les agents et `--control`. `patches/filmcraft-nightly-agents.patch`
-lève ce blocage pour une version que vous compilez vous-même :
+La Nightly officielle de FilmCraft refuse les agents et `--control`. La [branche `nightly-agents` de mon fork](https://github.com/ForetSereine/filmcraft/tree/nightly-agents)
+lève ce blocage (`patches/filmcraft-nightly-agents.patch` contient la même modification seule, pour les sources d'origine) :
 
 - `--control <port>` marche s'il est donné explicitement, toujours avec un jeton ;
 - **Let AI agents use this window** est disponible, désactivé par défaut, et rangé dans le profil propre à la Nightly.
 
-Le workflow **FilmCraft Nightly with agents (Windows)** (onglet Actions, *Run workflow*) la compile avec
-le `filmcraft-cli.exe` correspondant et laisse les deux dans l'artefact du run. Cette version n'est pas signée et
-n'est pas une version d'ArtCraft. Copiez un projet avant de l'ouvrir dans une Nightly.
+Le workflow **FilmCraft Nightly with agents (Windows)** (onglet Actions, *Run workflow*) compile cette branche avec
+le `filmcraft-cli.exe` correspondant et laisse les deux dans l'artefact du run. Cette version n'est ni signée ni
+officielle, et ne contient aucun logo ArtCraft. Copiez un projet avant de l'ouvrir dans une Nightly.
 
 craftlink prend d'abord la version stable, puis `--control`, puis la Nightly. `--channel nightly` n'accepte
 qu'une Nightly ouverte aux agents ; si elle est lancée avec `--control`, donnez son adresse avec `--fc`.
