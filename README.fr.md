@@ -12,6 +12,8 @@ aussi monter dans Resolve.
 | DaVinci Resolve | `craftlink resolve to-ec` | `craftlink resolve from-ec` |
 | FilmCraft | `craftlink to-ec` | `craftlink to-fc` |
 
+Une séquence FilmCraft entière peut aussi partir dans Resolve, clips séparés : `craftlink resolve from-fc`.
+
 Un seul programme en Rust, pour Windows, Linux et macOS (pas testé sous macOS). Les applis n'ont besoin d'aucune
 modification. craftlink n'est lié ni à Blackmagic Design ni à ArtCraft.
 
@@ -45,6 +47,7 @@ craftlink**. Rien ne s'affiche à l'écran. EffectCraft doit être lancé avec s
 | `craftlink resolve status` | vérifie que le script répond |
 | `craftlink resolve to-ec` | les clips sélectionnés (sinon celui sous la tête de lecture) deviennent des compos, coupés pareil et à la même vitesse ; `--one-comp` les met tous dans une seule compo, pour des effets à cheval sur les coupes |
 | `craftlink resolve from-ec` | rend la compo active et la pose au-dessus de ses clips d'origine, sur une nouvelle piste ; renvoyée, le clip déjà posé lit le nouveau rendu |
+| `craftlink resolve from-fc` | la séquence FilmCraft active devient une nouvelle timeline Resolve, puis craftlink compare les deux et liste ce qui diffère |
 | `craftlink resolve stop` | arrête le script |
 
 Chaque rendu est un nouveau fichier (`… v1.mov`, `… v2.mov`) ; les clips d'origine restent en place.
@@ -56,6 +59,7 @@ Chaque rendu est un nouveau fichier (`… v1.mov`, `… v2.mov`) ; les clips d'o
 - lire la timeline et les médias, et regarder une image ;
 - créer une timeline, importer et poser des clips ou de la musique, ajouter des repères sur les temps ;
 - changer la vitesse, le zoom, la position, l'opacité ou la couleur d'un clip ;
+- transformer la séquence FilmCraft en timeline Resolve ;
 - envoyer des clips à EffectCraft, une compo chacun ou tous dans une seule, et ramener le rendu ;
 - exporter en MP4 et enregistrer le projet.
 
@@ -65,6 +69,16 @@ quel Lua dans Resolve. Dans le `claude_desktop_config.json` de Claude Desktop, C
 ```json
 { "mcpServers": { "davinci": { "command": "C:\\Users\\vous\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
 ```
+
+### FilmCraft → Resolve
+
+FilmCraft écrit sa séquence en FCPXML et Resolve l'importe : coupes, vitesse, position, échelle, opacité, volume,
+leurs images clés, repères et fondus de V1. Les titres, les effets, les modes de fusion et les transitions des autres
+pistes ne suivent pas : faites-en d'abord un rendu dans EffectCraft. Les timelines existantes ne sont jamais
+modifiées ; un nouvel envoi en crée une autre.
+
+FilmCraft doit laisser entrer craftlink (voir plus bas). S'il est lancé avec `--control`, le serveur MCP a aussi
+besoin de son jeton : ajoutez `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` au bloc ci-dessus.
 
 ### Limites
 

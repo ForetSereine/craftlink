@@ -1,4 +1,4 @@
-//! MCP server on stdin/stdout: DaVinci Resolve and its exchanges with EffectCraft, for Claude and
+//! MCP server on stdin/stdout: DaVinci Resolve and its exchanges with FilmCraft and EffectCraft, for Claude and
 //! other MCP clients. Nothing here deletes a clip, a timeline or a file.
 
 use std::io::{BufRead, Write};
@@ -10,22 +10,32 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::control::Client;
-use crate::discover;
+use crate::discover::{self, Channel};
 use crate::effectcraft::{EffectCraft, RenderOptions};
-use crate::push::{agent_render_dir, default_render_dir, sanitize};
+use crate::filmcraft::FilmCraft;
+use crate::push::{agent_dir, default_render_dir, sanitize};
 use crate::resolve::Resolve;
 use crate::resolve_push::{self, Links};
+use crate::timeline_push;
 
 /// A tool answers before clients give up on it; longer work goes on in the background.
 const ANSWER_WITHIN: Duration = Duration::from_secs(40);
 
-const INSTRUCTIONS: &str = "Drives DaVinci Resolve (free edition too) and passes clips between it and EffectCraft. \
+const INSTRUCTIONS: &str = "Drives DaVinci Resolve (free edition too) and passes clips between it, FilmCraft and EffectCraft. \
 Times are in seconds from the start of the timeline. The person starts the link in Resolve once per session: Workspace > Scripts > craftlink. \
-Read resolve_timeline before changing anything: the person also edits by hand. For effects, send clips with resolve_to_effectcraft, work there with the \
+filmcraft_to_resolve turns the FilmCraft sequence into a new Resolve timeline. Read resolve_timeline before changing anything: the person also edits by hand. For effects, send clips with resolve_to_effectcraft, work there with the \
 EffectCraft tools, then effectcraft_to_resolve. Check the result with resolve_view_frame.";
+
+/// Which FilmCraft to talk to, as given on the command line.
+pub struct FilmCraftAt {
+    pub addr: Option<String>,
+    pub channel: Channel,
+    pub legacy_token: bool,
+}
 
 pub struct Server {
     rs: Arc<Resolve>,
+    fc: FilmCraftAt,
     ec: Option<String>,
     out: Option<PathBuf>,
     links: PathBuf,
@@ -50,14 +60,14 @@ fn tool(name: &str, read_only: bool, description: &str, properties: Value, requi
 }
 
 impl Server {
-    pub fn new(rs: Resolve, ec: Option<String>, out: Option<PathBuf>, links: PathBuf, allow_lua: bool) -> Self {
-        Self { rs: Arc::new(rs), ec, out, links, allow_lua, job: Arc::default() }
+    pub fn new(rs: Resolve, fc: FilmCraftAt, ec: Option<String>, out: Option<PathBuf>, links: PathBuf, allow_lua: bool) -> Self {
+        Self { rs: Arc::new(rs), fc, ec, out, links, allow_lua, job: Arc::default() }
     }
 
     fn tools(&self) -> Vec<Value> {
         let ids = json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Clip ids from resolve_timeline"});
         let mut t = vec![
-            tool("resolve_status", true, "Are Resolve and EffectCraft reachable: versions, open project, its timelines, the current one. Says what to do if not.", json!({}), &[]),
+            tool("resolve_status", true, "Are Resolve, FilmCraft and EffectCraft reachable: versions, open project, its timelines, the current one. Says what to do if not.", json!({}), &[]),
             tool("resolve_timeline", true, "The current timeline: size, frame rate, tracks, playhead, markers, and each clip's id, track, start, duration, source file, source in point and speed.",
                 json!({"from": {"type": "number"}, "to": {"type": "number"}, "track": {"type": "integer", "minimum": 1}, "audio": {"type": "boolean", "description": "Also list audio clips"}}), &[]),
             tool("resolve_media", true, "Clips of the media pool with their bin, file, frame rate and length.",
@@ -89,6 +99,8 @@ impl Server {
                 json!({"ids": ids, "one_comp": {"type": "boolean", "description": "All clips in one comp, each at its place, for effects across cuts"}}), &[]),
             tool("effectcraft_to_resolve", false, "Renders an EffectCraft comp and lays it above its original clips in Resolve, on a new track; sent again, the clip already there plays the new render. Long renders go on in the background: follow with transfer_status.",
                 json!({"comp": {"type": "string", "description": "Name or id; default: the active comp"}, "at": {"type": "number", "description": "Another position"}, "alpha": {"type": "boolean", "description": "Keep transparency"}}), &[]),
+            tool("filmcraft_to_resolve", false, "Sends the active FilmCraft sequence to Resolve as a new timeline, every clip separate (cuts, speed, position, opacity, volume, markers), then compares both and lists what differs. Existing timelines are left alone. Titles and effects do not go through.",
+                json!({"name": {"type": "string", "description": "Timeline name; default: the sequence's"}}), &[]),
             tool("transfer_status", true, "Progress or result of the last effectcraft_to_resolve.", json!({}), &[]),
         ];
         if self.allow_lua {
@@ -102,6 +114,12 @@ impl Server {
         (EffectCraft(Client::new("EffectCraft", t.addr, t.token)), t.published)
     }
 
+    fn filmcraft(&self) -> Result<(FilmCraft, bool)> {
+        let t = discover::filmcraft(self.fc.addr.as_deref(), self.fc.channel)?;
+        let c = Client::new("FilmCraft", t.addr, t.token);
+        Ok((FilmCraft(if self.fc.legacy_token { c.legacy_token() } else { c }), t.published))
+    }
+
     fn call(&self, name: &str, a: &Value) -> Result<Reply> {
         let rs = &self.rs;
         let str_of = |k: &str| a[k].as_str().ok_or_else(|| anyhow!("`{k}` is missing"));
@@ -109,7 +127,8 @@ impl Server {
             "resolve_status" => {
                 let resolve = rs.call("status", json!({})).unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
                 let ec = self.effectcraft().0.ping().map_or_else(|e| json!({"error": format!("{e:#}")}), |p| json!({"project": p}));
-                json!({"craftlink": env!("CARGO_PKG_VERSION"), "resolve": resolve, "effectcraft": ec})
+                let fc = self.filmcraft().and_then(|(mut f, _)| f.ping()).map_or_else(|e| json!({"error": format!("{e:#}")}), |p| json!({"project": p}));
+                json!({"craftlink": env!("CARGO_PKG_VERSION"), "resolve": resolve, "filmcraft": fc, "effectcraft": ec})
             }
             "resolve_timeline" => rs.call("timeline", a.clone())?,
             "resolve_media" => rs.call("media", a.clone())?,
@@ -139,6 +158,11 @@ impl Server {
                 let ids: Vec<String> = serde_json::from_value(a["ids"].clone()).unwrap_or_default();
                 let sent = resolve_push::to_effectcraft(rs, &mut self.effectcraft().0, &mut Links::load(&self.links)?, &ids, a["one_comp"] == true)?;
                 json!({"comps": sent})
+            }
+            "filmcraft_to_resolve" => {
+                let (mut fc, agent) = self.filmcraft()?;
+                let out = self.out.clone().or_else(|| agent_dir("FilmCraft").filter(|_| agent)).unwrap_or_else(default_render_dir);
+                json!(timeline_push::to_resolve(&mut fc, rs, a["name"].as_str(), &out)?)
             }
             "effectcraft_to_resolve" => self.start_transfer(a)?,
             "transfer_status" => self.transfer(Duration::from_secs(20))?,
@@ -173,7 +197,7 @@ impl Server {
             *job = Some(Job { percent: 0.0, end: None });
         }
         let (mut ec, agent) = self.effectcraft();
-        let out = self.out.clone().or_else(|| agent_render_dir().filter(|_| agent)).unwrap_or_else(default_render_dir);
+        let out = self.out.clone().or_else(|| agent_dir("EffectCraft").filter(|_| agent)).unwrap_or_else(default_render_dir);
         let (rs, links, job) = (self.rs.clone(), self.links.clone(), self.job.clone());
         // An id given as a number works too.
         let comp = a["comp"].as_str().map(str::to_string).or_else(|| a["comp"].as_u64().map(|n| n.to_string()));

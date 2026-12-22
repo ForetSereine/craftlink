@@ -180,9 +180,9 @@ pub fn to_filmcraft(
     Ok(Delivered { comp_name: info.name, render: rendered, placed })
 }
 
-/// Where EffectCraft may write by default when it lets agents in.
-pub fn agent_render_dir() -> Option<PathBuf> {
-    Some(dirs::document_dir()?.join("ArtCraft").join("Agents").join("EffectCraft").join("craftlink"))
+/// Where `app` (EffectCraft, FilmCraft) may write by default when it lets agents in.
+pub fn agent_dir(app: &str) -> Option<PathBuf> {
+    Some(dirs::document_dir()?.join("ArtCraft").join("Agents").join(app).join("craftlink"))
 }
 
 pub fn default_render_dir() -> PathBuf {
@@ -191,7 +191,7 @@ pub fn default_render_dir() -> PathBuf {
 
 /// Whether two paths name the same file, as each app may spell it differently
 /// (on Windows: `\\` or `/`, any letter case, a `\\?\\` prefix).
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }

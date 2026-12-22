@@ -11,7 +11,7 @@ use craftlink::filmcraft::FilmCraft;
 use craftlink::links::Links;
 use craftlink::push::{self, Mode, Placed};
 use craftlink::resolve::{self, Resolve};
-use craftlink::resolve_push;
+use craftlink::{resolve_push, timeline_push};
 
 /// Sends clips from FilmCraft or DaVinci Resolve to EffectCraft, and EffectCraft comps back.
 ///
@@ -81,10 +81,10 @@ enum Cmd {
     },
     /// Lists the saved comp ↔ clip links.
     Links,
-    /// DaVinci Resolve, free edition included, and its exchanges with EffectCraft.
+    /// DaVinci Resolve, free edition included, and its exchanges with FilmCraft and EffectCraft.
     #[command(subcommand)]
     Resolve(ResolveCmd),
-    /// MCP server (stdin/stdout) for Claude and others: Resolve and its exchanges with EffectCraft.
+    /// MCP server (stdin/stdout) for Claude and others: Resolve and its exchanges with FilmCraft and EffectCraft.
     Mcp {
         /// Also offer a tool that runs any Lua inside Resolve.
         #[arg(long)]
@@ -115,6 +115,15 @@ enum ResolveCmd {
         /// One comp holding every clip at its place.
         #[arg(long)]
         one_comp: bool,
+    },
+    /// FilmCraft → Resolve: the active sequence becomes a new timeline, clip by clip.
+    FromFc {
+        /// Name of the timeline (default: the sequence's).
+        #[arg(long)]
+        name: Option<String>,
+        /// Folder for the FCPXML file.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// EffectCraft → Resolve: renders the comp and lays it over its original clips.
     FromEc {
@@ -152,7 +161,7 @@ fn progress_line() -> impl FnMut(f64) {
     }
 }
 
-fn run_resolve(cmd: ResolveCmd, ec: &Target) -> anyhow::Result<()> {
+fn run_resolve(cmd: ResolveCmd, ec: &Target, fc: impl FnOnce() -> anyhow::Result<(FilmCraft, bool)>) -> anyhow::Result<()> {
     let (rs, links) = resolve_places();
     match cmd {
         ResolveCmd::Install { scripts } => {
@@ -178,9 +187,22 @@ fn run_resolve(cmd: ResolveCmd, ec: &Target) -> anyhow::Result<()> {
             }
             println!("Work on the comp in EffectCraft, then: craftlink resolve from-ec");
         }
+        ResolveCmd::FromFc { name, out } => {
+            let (mut fc, agent) = fc()?;
+            let out = out.or_else(|| push::agent_dir("FilmCraft").filter(|_| agent)).unwrap_or_else(push::default_render_dir);
+            let s = timeline_push::to_resolve(&mut fc, &rs, name.as_deref(), &out)?;
+            println!("✓ \"{}\" → Resolve timeline \"{}\"", s.sequence, s.timeline);
+            println!("  the same in both: {} of {} video clips, {} of {} audio clips", s.video.same, s.video.of, s.audio.same, s.audio.of);
+            for d in s.differences {
+                println!("  different: {d}");
+            }
+            for w in s.not_written {
+                println!("  from FilmCraft: {w}");
+            }
+        }
         ResolveCmd::FromEc { comp, at, alpha, out } => {
             let opts = RenderOptions { format: "prores".into(), prores_profile: None, alpha, timeout: Duration::from_secs(3 * 3600) };
-            let out = out.or_else(|| push::agent_render_dir().filter(|_| ec.published)).unwrap_or_else(push::default_render_dir);
+            let out = out.or_else(|| push::agent_dir("EffectCraft").filter(|_| ec.published)).unwrap_or_else(push::default_render_dir);
             let d = resolve_push::to_resolve(&rs, &mut effectcraft(ec), &mut resolve_push::Links::load(&links)?, comp.as_deref(), at, &opts, &out, progress_line())?;
             eprintln!();
             println!("✓ \"{}\" {} in Resolve: {}", d.comp_name, d.done, d.render);
@@ -212,10 +234,14 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<()> {
     if let Cmd::Mcp { allow_lua, out } = cli.cmd {
         let (rs, links) = resolve_places();
-        return craftlink::mcp::Server::new(rs, cli.ec, out, links, allow_lua).serve();
+        let fc = craftlink::mcp::FilmCraftAt { addr: cli.fc, channel: cli.channel, legacy_token: cli.legacy_token };
+        return craftlink::mcp::Server::new(rs, fc, cli.ec, out, links, allow_lua).serve();
     }
     if let Cmd::Resolve(cmd) = cli.cmd {
-        return run_resolve(cmd, &discover::effectcraft(cli.ec.as_deref()));
+        return run_resolve(cmd, &discover::effectcraft(cli.ec.as_deref()), || {
+            let t = discover::filmcraft(cli.fc.as_deref(), cli.channel)?;
+            Ok((filmcraft(&t, cli.legacy_token), t.published))
+        });
     }
     let links_path = cli.links.clone().unwrap_or_else(Links::default_path);
     let (fc, ec) = (discover::filmcraft(cli.fc.as_deref(), cli.channel)?, discover::effectcraft(cli.ec.as_deref()));
@@ -258,7 +284,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Cmd::ToFc { comp, mode, format, prores_profile, alpha, out, render_timeout } => {
             let mut links = Links::load(&links_path)?;
             let opts = RenderOptions { format, prores_profile, alpha, timeout: Duration::from_secs(render_timeout) };
-            let out = out.or_else(|| push::agent_render_dir().filter(|_| ec.published)).unwrap_or_else(push::default_render_dir);
+            let out = out.or_else(|| push::agent_dir("EffectCraft").filter(|_| ec.published)).unwrap_or_else(push::default_render_dir);
             let progress = progress_line();
             let d = push::to_filmcraft(&mut filmcraft(&fc, cli.legacy_token), &mut effectcraft(&ec), &mut links, comp.as_deref(), mode, &opts, &out, progress)?;
             eprintln!();

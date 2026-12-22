@@ -1,8 +1,8 @@
 [package]
 name = "craftlink"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
-description = "Push clips between FilmCraft or DaVinci Resolve and EffectCraft, with an MCP server"
+description = "Push clips between FilmCraft, DaVinci Resolve and EffectCraft, with an MCP server"
 license = "MIT OR Apache-2.0"
 
 [dependencies]

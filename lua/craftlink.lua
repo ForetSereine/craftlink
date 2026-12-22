@@ -388,6 +388,19 @@ function ops.new_timeline(q)
   return { name = q.name, fps = tl_fps(t, p), width = tonumber(setting(t, "timelineResolutionWidth")), height = tonumber(setting(t, "timelineResolutionHeight")) }
 end
 
+--- A new timeline from an FCPXML (or XML, OTIO, EDL…) file, under a name not taken yet.
+function ops.import_timeline(q)
+  local p, taken = project(), {}
+  for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do taken[try(try(p, "GetTimelineByIndex", i), "GetName") or ""] = true end
+  local name, n = q.name, 1
+  while taken[name] do n = n + 1; name = q.name .. " " .. n end
+  if q.bin then open_bin(p, q.bin) end
+  local t = try(p:GetMediaPool(), "ImportTimelineFromFile", q.path, { timelineName = name, importSourceClips = true })
+  if not t then fail("Resolve did not import " .. q.path) end
+  try(p, "SetCurrentTimeline", t)
+  return { name = try(t, "GetName"), id = try(t, "GetUniqueId") }
+end
+
 function ops.open_timeline(q)
   local p = project()
   for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do

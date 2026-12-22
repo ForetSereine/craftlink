@@ -10,6 +10,8 @@ use craftlink::control::Client;
 use craftlink::effectcraft::{EffectCraft, RenderOptions};
 use craftlink::resolve::Resolve;
 use craftlink::resolve_push::{self, Links};
+use craftlink::filmcraft::FilmCraft;
+use craftlink::timeline_push::{self, Count};
 use mlua::Lua;
 use serde_json::{Value, json};
 
@@ -161,6 +163,50 @@ fn round_trip_with_effectcraft() {
     assert_ne!(again.render, d.render);
     let t = f.rs.call("timeline", json!({"track": 3})).unwrap();
     assert_eq!((t["clips"].as_array().unwrap().len(), t["clips"][0]["path"].as_str()), (1, Some(again.render.as_str())));
+    f.stop();
+}
+
+/// The sequence arrives as a new timeline, and what Resolve got wrong is told, not passed over.
+#[test]
+fn filmcraft_sequence_becomes_a_timeline() {
+    let f = Fake::start("fromfc", AT_60);
+    let clip = |id: u64, item: u64, name: &str, start: f64, dur: f64, from: f64, speed: f64| json!({"clip": id, "item": item, "name": name, "start": (start * TPS as f64) as i64,
+        "duration": (dur * TPS as f64) as i64, "sourceIn": (from * TPS as f64) as i64, "speed": speed, "reverse": false});
+    let seq = json!({"id": 3, "name": "Montage", "settings": {"width": 1920, "height": 1080, "frame_rate": {"num": 60, "den": 1}},
+        "video": [
+            {"name": "V1", "items": [clip(1, 10, "a", 0.0, 2.0, 1.0, 1.0), clip(2, 11, "rife", 2.0, 2.0, 1.0, 0.25), clip(3, 10, "late", 4.0, 1.0, 0.0, 1.0), clip(4, 10, "gone", 30.0, 1.0, 0.0, 1.0)]},
+            {"name": "V2", "items": [clip(5, 12, "Titre", 0.0, 1.0, 0.0, 1.0), clip(6, 11, "slow", 6.0, 1.0, 0.0, 0.5)]}],
+        "audio": [{"name": "A1", "items": [clip(7, 13, "song", 0.0, 5.0, 0.0, 1.0)]}],
+        "markers": [{"start": TPS, "duration": 0, "name": "drop", "comment": "", "color": "Rose"}]});
+    let (addr, log) = serve(Auth::Handshake(TOKEN), move |cmd, p| match cmd {
+        "sequence.inspect" => Ok(seq.clone()),
+        "media.status" => Ok(json!([{"path": match p["item"].as_u64() { Some(10) => json!("/media/a.mp4"), Some(11) => json!("/media/rife.mp4"), Some(13) => json!("/media/song.wav"), _ => Value::Null }}])),
+        "file.exportFcpxml" => {
+            std::fs::write(p["path"].as_str().unwrap(), "video|1|/media/a.mp4|0|120|60|179|100\nvideo|1|/media/rife.mp4|120|120|240|360|25\nvideo|1|/media/a.mp4|242|60|0|59|100\n\
+                video|2|/media/rife.mp4|360|60|0|240|100\naudio|1|/media/song.wav|0|300|0|299|100\n").unwrap();
+            Ok(json!({"path": p["path"], "report": ["a title is not supported in FCPXML"]}))
+        }
+        other => Err(format!("unknown command {other}")),
+    });
+    let mut fc = FilmCraft(Client::new("FilmCraft", addr, Some(TOKEN.into())));
+    let out = f.dir.join("fcpxml");
+    let s = timeline_push::to_resolve(&mut fc, &f.rs, None, &out).unwrap();
+    // The project already has a "Montage".
+    assert_eq!((s.sequence.as_str(), s.timeline.as_str()), ("Montage", "Montage 2"));
+    assert_eq!((&s.video, &s.audio), (&Count { same: 2, of: 6 }, &Count { same: 1, of: 1 }), "{s:?}");
+    assert_eq!(s.not_written, ["a title is not supported in FCPXML"]);
+    for (i, want) in ["\"late\" (V1, 4.00 s) starts 2 frames off", "\"gone\" (V1, 30.00 s) is missing", "\"Titre\" (V2, 0.00 s) does not come from a file", "plays at 100% instead of 50%"].iter().enumerate() {
+        assert!(s.differences[i].contains(want), "{:?}", s.differences);
+    }
+    assert_eq!(s.differences.len(), 4);
+    let m = &f.rs.call("timeline", json!({})).unwrap()["markers"];
+    assert_eq!((m[0]["at"].as_f64(), m[0]["color"].as_str(), m[0]["name"].as_str(), m.as_array().unwrap().len()), (Some(1.0), Some("Red"), Some("drop"), 1));
+    // Again: another file, another timeline.
+    let again = timeline_push::to_resolve(&mut fc, &f.rs, Some("Essai"), &out).unwrap();
+    assert_eq!(again.timeline, "Essai");
+    assert_ne!(again.file, s.file);
+    assert_eq!(calls(&log, "file.exportFcpxml").len(), 2);
+    assert_eq!(f.rs.call("status", json!({})).unwrap()["timelines"], json!(["Montage", "Montage 2", "Essai"]));
     f.stop();
 }
 

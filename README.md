@@ -11,6 +11,8 @@ then bring the rendered comp back into the timeline, with no manual export or im
 | DaVinci Resolve | `craftlink resolve to-ec` | `craftlink resolve from-ec` |
 | FilmCraft | `craftlink to-ec` | `craftlink to-fc` |
 
+A whole FilmCraft sequence also goes to Resolve, every clip separate: `craftlink resolve from-fc`.
+
 One Rust program, for Windows, Linux and macOS (not tested on macOS). The apps need no changes. craftlink is not
 affiliated with Blackmagic Design or ArtCraft.
 
@@ -42,6 +44,7 @@ Nothing appears on screen. EffectCraft must run with its control channel open: `
 | `craftlink resolve status` | checks that the script answers |
 | `craftlink resolve to-ec` | the selected clips (else the one under the playhead) become comps, trimmed and at the same speed; `--one-comp` puts them all in one comp, for effects across cuts |
 | `craftlink resolve from-ec` | renders the active comp and lays it above its original clips, on a new track; sent again, the clip already there plays the new render |
+| `craftlink resolve from-fc` | the active FilmCraft sequence becomes a new Resolve timeline, then craftlink compares both and lists what differs |
 | `craftlink resolve stop` | stops the script |
 
 Each render is a new file (`… v1.mov`, `… v2.mov`); the original clips stay in place.
@@ -53,6 +56,7 @@ Each render is a new file (`… v1.mov`, `… v2.mov`); the original clips stay 
 - read the timeline and the media pool, and look at a frame;
 - make a timeline, import and place clips or music, add markers for the beats;
 - change a clip's speed, zoom, position, opacity or color;
+- turn the FilmCraft sequence into a Resolve timeline;
 - send clips to EffectCraft, one comp each or all in one, and bring the render back;
 - export to MP4 and save the project.
 
@@ -62,6 +66,15 @@ In Claude Desktop's `claude_desktop_config.json`, with Claude closed:
 ```json
 { "mcpServers": { "davinci": { "command": "C:\\Users\\you\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
 ```
+
+### FilmCraft → Resolve
+
+FilmCraft writes its sequence as FCPXML and Resolve imports it: cuts, speed, position, scale, opacity, volume, their
+keyframes, markers and the dissolves of V1. Titles, effects, blend modes and transitions on other tracks stay behind:
+render those in EffectCraft first. Existing timelines are never changed; sending again makes another one.
+
+FilmCraft must let craftlink in (see below). When FilmCraft runs with `--control`, the MCP server needs its token too:
+add `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` to the block above.
 
 ### Limits
 

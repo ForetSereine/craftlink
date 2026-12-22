@@ -1,6 +1,6 @@
 //! craftlink: send clips from FilmCraft to EffectCraft and bring the render back, driving both
 //! apps through their control channel (`--control <port>`). Also links DaVinci Resolve, free edition
-//! included, to EffectCraft ([`resolve`]), and serves both to MCP clients ([`mcp`]).
+//! included, to EffectCraft ([`resolve`]) and FilmCraft ([`timeline_push`]), and serves it to MCP clients ([`mcp`]).
 
 pub mod auth;
 pub mod control;
@@ -13,3 +13,4 @@ pub mod push;
 pub mod resolve;
 pub mod resolve_push;
 pub mod time;
+pub mod timeline_push;

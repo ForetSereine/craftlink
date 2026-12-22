@@ -60,6 +60,21 @@ function Pool:AppendToTimeline(l)
   return { it }
 end
 
+-- Stands for the FCPXML import: the mock FilmCraft writes one clip per line instead.
+local LIST = { T }
+function Pool:ImportTimelineFromFile(path, o)
+  local t = tl({ id = newid(), name = o.timelineName, v = { {}, {} }, a = { {} }, marks = {} })
+  for l in open(path, "rb"):lines() do
+    local kind, track, file, start, dur, s0, s1, speed = l:match("^(%a+)|(%d+)|([^|]+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
+    if not kind then return nil end
+    local m = self:ImportMedia({ file })[1]
+    local list = (kind == "audio" and t.a or t.v)[tonumber(track)]
+    list[#list + 1] = item({ id = newid(), m = m, start = ZERO + start, dur = tonumber(dur), s0 = tonumber(s0), s1 = tonumber(s1), speed = tonumber(speed) })
+  end
+  LIST[#LIST + 1] = t
+  return t
+end
+
 function Timeline:GetName() return self.name end
 function Timeline:GetUniqueId() return self.id end
 function Timeline:GetStartFrame() return ZERO end
@@ -84,8 +99,9 @@ T.marks[30] = { color = "Red", name = "mine", customData = "" }
 
 function Project:GetName() return "Édit 🎬" end
 function Project:GetCurrentTimeline() return T end
-function Project:GetTimelineCount() return 1 end
-function Project:GetTimelineByIndex() return T end
+function Project:GetTimelineCount() return #LIST end
+function Project:GetTimelineByIndex(i) return LIST[i] end
+function Project:SetCurrentTimeline(t) T = t; return true end
 function Project:GetMediaPool() return pool() end
 function Project:GetSettings() return {} end
 function Project:ExportCurrentFrameAsStill(p) local f = open(p, "wb"); f:write("\255\216jpeg\255\217"); f:close(); return true end

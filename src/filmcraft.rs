@@ -8,7 +8,7 @@ use crate::time::{Rate, TICKS_PER_SECOND};
 
 pub struct FilmCraft(pub Client);
 
-/// A video clip of the active sequence, with what it takes to rebuild it elsewhere.
+/// A clip of the active sequence, with what it takes to rebuild it elsewhere.
 #[derive(Clone, Debug)]
 pub struct Clip {
     pub id: u64,
@@ -37,6 +37,16 @@ impl Clip {
     }
 }
 
+/// A marker of the sequence; times in ticks.
+#[derive(Clone, Debug)]
+pub struct Marker {
+    pub start: i64,
+    pub duration: i64,
+    pub name: String,
+    pub comment: String,
+    pub color: String,
+}
+
 /// The active sequence as `sequence.inspect` describes it.
 pub struct Sequence {
     pub id: u64,
@@ -47,29 +57,34 @@ pub struct Sequence {
     pub playhead: Option<i64>,
     pub selection: Vec<u64>,
     pub video: Vec<Clip>,
+    pub audio: Vec<Clip>,
+    pub markers: Vec<Marker>,
 }
 
 impl Sequence {
     pub fn from_json(v: &Value) -> Result<Self> {
         let st = &v["settings"];
         let rate = Rate::from_json(&st["frame_rate"]).ok_or_else(|| anyhow!("FilmCraft: unreadable sequence frame rate"))?;
-        let mut video = Vec::new();
-        for t in v["video"].as_array().into_iter().flatten() {
-            let track = t["name"].as_str().unwrap_or("V?").to_string();
-            for i in t["items"].as_array().into_iter().flatten() {
-                video.push(Clip {
-                    id: i["clip"].as_u64().unwrap_or(0),
-                    item: i["item"].as_u64().unwrap_or(0),
-                    name: i["name"].as_str().unwrap_or("clip").to_string(),
-                    track: track.clone(),
-                    start: i["start"].as_i64().unwrap_or(0),
-                    duration: i["duration"].as_i64().unwrap_or(0),
-                    source_in: i["sourceIn"].as_i64().unwrap_or(0),
-                    speed: i["speed"].as_f64().unwrap_or(1.0),
-                    reverse: i["reverse"].as_bool().unwrap_or(false),
-                });
+        let clips = |kind: &str| {
+            let mut out = Vec::new();
+            for t in v[kind].as_array().into_iter().flatten() {
+                let track = t["name"].as_str().unwrap_or("?").to_string();
+                for i in t["items"].as_array().into_iter().flatten() {
+                    out.push(Clip {
+                        id: i["clip"].as_u64().unwrap_or(0),
+                        item: i["item"].as_u64().unwrap_or(0),
+                        name: i["name"].as_str().unwrap_or("clip").to_string(),
+                        track: track.clone(),
+                        start: i["start"].as_i64().unwrap_or(0),
+                        duration: i["duration"].as_i64().unwrap_or(0),
+                        source_in: i["sourceIn"].as_i64().unwrap_or(0),
+                        speed: i["speed"].as_f64().unwrap_or(1.0),
+                        reverse: i["reverse"].as_bool().unwrap_or(false),
+                    });
+                }
             }
-        }
+            out
+        };
         Ok(Self {
             id: v["id"].as_u64().ok_or_else(|| anyhow!("FilmCraft: no active sequence"))?,
             name: v["name"].as_str().unwrap_or("Sequence").to_string(),
@@ -78,7 +93,12 @@ impl Sequence {
             rate,
             playhead: v["playhead"].as_i64(),
             selection: v["selection"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect(),
-            video,
+            video: clips("video"),
+            audio: clips("audio"),
+            markers: v["markers"].as_array().into_iter().flatten().map(|m| {
+                let text = |k: &str| m[k].as_str().unwrap_or("").to_string();
+                Marker { start: m["start"].as_i64().unwrap_or(0), duration: m["duration"].as_i64().unwrap_or(0), name: text("name"), comment: text("comment"), color: text("color") }
+            }).collect(),
         })
     }
 
@@ -103,6 +123,12 @@ impl FilmCraft {
     pub fn media_path(&mut self, item: u64) -> Result<Option<String>> {
         let v = self.0.exec("media.status", json!({"item": item}))?;
         Ok(v.as_array().and_then(|a| a.first()).and_then(|m| m["path"].as_str()).map(str::to_string))
+    }
+
+    /// Writes the active sequence as FCPXML; returns what FilmCraft says did not fit in it.
+    pub fn export_fcpxml(&mut self, path: &str) -> Result<Vec<String>> {
+        let r = self.0.exec("file.exportFcpxml", json!({"path": path})).context("FilmCraft: exporting the sequence")?;
+        Ok(r["report"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect())
     }
 
     pub fn import(&mut self, path: &str) -> Result<u64> {
