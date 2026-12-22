@@ -41,6 +41,10 @@ if SPEED_API then
       self.dur = math.floor(self.dur * math.abs(self.speed or 100) / math.abs(o.Percentage) + 0.5)
     end
     self.speed = o.Percentage
+    -- The last frame of a file is never quite reached.
+    local src = tonumber(self.m.props.FPS)
+    local left = (tonumber(self.m.props.Frames) - self.s0 - 1) * FPS / src * 100 / math.abs(o.Percentage)
+    if not o.RippleTimeline and self.dur > left then self.dur = math.floor(left) end
     return true
   end
 end

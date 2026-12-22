@@ -431,23 +431,30 @@ local function stretch_to(t, it, kind, track, frames, speed)
     end
   end
   local percent, sign, ok = 100, speed < 0 and -1 or 1, true
-  for _ = 1, 4 do
-    local now = duration(it)
-    if not ok or now == frames or now < 1 then break end
-    percent = percent * now / frames
-    ok = try(it, "SetSpeed", { Percentage = sign * percent, RippleTimeline = true })
+  local function fit()
+    for _ = 1, 4 do
+      local now = duration(it)
+      if not ok or now == frames or now < 1 then break end
+      percent = percent * now / frames
+      ok = try(it, "SetSpeed", { Percentage = sign * percent, RippleTimeline = true })
+    end
   end
+  fit()
   ok = ok and try(it, "SetSpeed", { Percentage = speed * 100 })
+  -- Resolve cuts a clip that plays the very last frame of its file a little short, which would leave
+  -- a black flash: the right length matters more than a few tenths of a percent of speed.
+  percent = math.abs(speed) * 100
+  fit()
   for _, l in ipairs(locked) do try(t, "SetTrackLock", l[1], l[2], false) end
   return ok
 end
 
---- Whether a clip cannot just be placed at 100% then slowed: near the end of its file there is not
---- that much left, and a reversed clip would start from the wrong end.
+--- Whether a clip cannot just be placed at 100% then change speed: near the end of its file there
+--- is not that much left, and a reversed clip would start from the wrong end.
 local function needs_stretch(c, m, fps)
   local speed, src_fps, total = c.speed or 1, exact(pool_prop(m, "FPS")) or fps, tonumber(pool_prop(m, "Frames"))
   if speed == 1 or speed == -1 then return false end
-  return speed < 0 or speed < 1 and total ~= nil and total > 1 and ((c["in"] or 0) + c.duration) * src_fps > total
+  return speed < 0 or total ~= nil and total > 1 and ((c["in"] or 0) + c.duration * math.max(1, speed)) * src_fps > total - 2
 end
 
 --- Places one clip. `c.speed` (negative: reversed) comes after placing, as Resolve wants it.
