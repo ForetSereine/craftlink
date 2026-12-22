@@ -143,6 +143,45 @@ on Linux). Pick another file with `--links` or `CRAFTLINK_LINKS`.
 craftlink links
 ```
 
+## DaVinci Resolve (free edition included)
+
+craftlink also links **DaVinci Resolve** and EffectCraft. The free edition refuses programs from outside, and
+since 21.1 runs no Python, but it still runs Lua scripts from its own menu. craftlink adds one there. It uses only
+what the free edition offers: no Studio feature is unlocked, and no network port is opened.
+
+```bash
+craftlink resolve install
+```
+
+Then, once per Resolve session: open a project, **Workspace > Scripts > craftlink**.
+
+| Command | What it does |
+|---|---|
+| `craftlink resolve status` | checks that the script answers |
+| `craftlink resolve to-ec` | the selected clips (else the one under the playhead) become comps, trimmed and at the same speed; `--one-comp` puts them all in one comp, for effects across cuts |
+| `craftlink resolve from-ec` | renders the active comp and lays it above its original clips, on a new track; sent again, the clip already there plays the new render |
+| `craftlink resolve stop` | stops the script |
+
+Each render is a new file (`… v1.mov`, `… v2.mov`); the original clips stay in place.
+
+### MCP server
+
+`craftlink mcp` lets Claude, or another MCP client, read the timeline, import and place clips, add markers, look at
+a frame, export, and pass clips to EffectCraft and back. No tool deletes a clip, a timeline or a file.
+`--allow-lua` adds a tool that runs any Lua inside Resolve. In Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{ "mcpServers": { "davinci": { "command": "C:\\Users\\you\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
+```
+
+### Limits
+
+- Transitions, titles, effects and speed ramps are not carried over; a clip's zoom and position stay in Resolve.
+- Before 21.1 Resolve gives scripts no clip speed: craftlink works it out from the source range, and says so.
+- Free 21.1 takes no bit rate from scripts for H.264: the export uses the quality set on the Deliver page (about 16 Mb/s at 1080p60 in our test).
+- Tested on Windows with free Resolve 21.1.2.10: import, placement to the frame, speed, markers, stills, export and media replacement.
+- Blackmagic does not document what Lua may do in the free edition: an update could change it.
+
 ## Addresses
 
 craftlink reads the connection each app publishes. Without one, or to choose yourself:
@@ -172,6 +211,8 @@ cargo test
 
 `tests/roundtrip.rs` runs a full round trip against two mock servers that speak both apps'
 protocol.
+`tests/resolve.rs` runs the real Lua script in LuaJIT, against a stand-in for free Resolve with the same missing
+functions (needs a C compiler).
 
 ## License
 

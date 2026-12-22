@@ -81,10 +81,16 @@ impl EffectCraft {
     /// trimmed to `duration` seconds. `speed` (1 = 100%) and `reverse` play it as FilmCraft does.
     #[allow(clippy::too_many_arguments)]
     pub fn add_trimmed_layer(&mut self, comp: u64, item: u64, source_in: f64, duration: f64, speed: f64, reverse: bool, fps: f64) -> Result<u64> {
+        self.add_layer_at(comp, item, 0.0, source_in, duration, speed, reverse, fps)
+    }
+
+    /// Same, but the footage starts `at` seconds into the comp (a whole number of frames).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_layer_at(&mut self, comp: u64, item: u64, at: f64, source_in: f64, duration: f64, speed: f64, reverse: bool, fps: f64) -> Result<u64> {
         if (speed - 1.0).abs() > 1e-9 || reverse {
-            return self.add_retimed_layer(comp, item, source_in, duration, speed, reverse, fps);
+            return self.add_retimed_layer(comp, item, at, source_in, duration, speed, reverse, fps);
         }
-        let r = self.0.exec("layer.addItem", json!({"comp": comp, "item": item, "time": -source_in, "in": 0.0, "out": duration}))?;
+        let r = self.0.exec("layer.addItem", json!({"comp": comp, "item": item, "time": at - source_in, "in": at, "out": at + duration}))?;
         r["layer"].as_u64().ok_or_else(|| anyhow!("EffectCraft: layer.addItem returned no id"))
     }
 
@@ -92,19 +98,19 @@ impl EffectCraft {
     /// `start` puts the clip's first shown frame on comp frame 0. EffectCraft rounds a given `start` to
     /// a comp frame, which is `speed` source frames: a fast clip is placed at 100% first, then stretched.
     #[allow(clippy::too_many_arguments)]
-    fn add_retimed_layer(&mut self, comp: u64, item: u64, source_in: f64, duration: f64, speed: f64, reverse: bool, fps: f64) -> Result<u64> {
+    fn add_retimed_layer(&mut self, comp: u64, item: u64, at: f64, source_in: f64, duration: f64, speed: f64, reverse: bool, fps: f64) -> Result<u64> {
         let r = self.0.exec("layer.addItem", json!({"comp": comp, "item": item, "time": 0.0}))?;
         let layer = r["layer"].as_u64().ok_or_else(|| anyhow!("EffectCraft: layer.addItem returned no id"))?;
         let stretch = json!({"comp": comp, "layers": [layer], "percent": if reverse { -100.0 / speed } else { 100.0 / speed }, "hold": "in"});
         if speed > 1.0 {
             let first = if reverse { source_in + duration * speed - 1.0 / fps } else { source_in };
-            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": -first, "in": 0.0, "out": duration}))?;
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": at - first, "in": at, "out": at + duration}))?;
             self.0.exec("layer.timeStretch", stretch)?;
-            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "in": 0.0, "out": duration}))?;
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "in": at, "out": at + duration}))?;
         } else {
             let start = if reverse { source_in / speed + duration - 1.0 / fps } else { -source_in / speed };
             self.0.exec("layer.timeStretch", stretch)?;
-            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": start, "in": 0.0, "out": duration}))?;
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": at + start, "in": at, "out": at + duration}))?;
         }
         Ok(layer)
     }

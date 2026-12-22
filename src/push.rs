@@ -202,7 +202,7 @@ fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// A file name that is safe on all three systems.
-fn sanitize(name: &str) -> String {
+pub(crate) fn sanitize(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' }).collect();
     let s = s.trim().replace(' ', "_");
     if s.is_empty() { "comp".into() } else { s.chars().take(60).collect() }

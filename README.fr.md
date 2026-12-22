@@ -143,6 +143,47 @@ Le lien compo ↔ clip est gardé dans `links.json`, dans le dossier de données
 craftlink links
 ```
 
+## DaVinci Resolve (version gratuite comprise)
+
+craftlink relie aussi **DaVinci Resolve** et EffectCraft. La version gratuite refuse les programmes extérieurs et,
+depuis la 21.1, n'exécute plus de Python, mais elle lance encore les scripts Lua de son propre menu. craftlink en
+ajoute un. Il n'utilise que ce que la version gratuite propose : aucune fonction de Studio n'est débloquée, aucun
+port réseau n'est ouvert.
+
+```bash
+craftlink resolve install
+```
+
+Puis, une fois par session de Resolve : ouvrez un projet, **Espace de travail > Scripts > craftlink**.
+
+| Commande | Ce qu'elle fait |
+|---|---|
+| `craftlink resolve status` | vérifie que le script répond |
+| `craftlink resolve to-ec` | les clips sélectionnés (sinon celui sous la tête de lecture) deviennent des compos, coupés pareil et à la même vitesse ; `--one-comp` les met tous dans une seule compo, pour des effets à cheval sur les coupes |
+| `craftlink resolve from-ec` | rend la compo active et la pose au-dessus de ses clips d'origine, sur une nouvelle piste ; renvoyée, le clip déjà posé lit le nouveau rendu |
+| `craftlink resolve stop` | arrête le script |
+
+Chaque rendu est un nouveau fichier (`… v1.mov`, `… v2.mov`) ; les clips d'origine restent en place.
+
+### Serveur MCP
+
+`craftlink mcp` permet à Claude, ou à un autre client MCP, de lire la timeline, importer et poser des clips, ajouter
+des repères, regarder une image, exporter, et passer des clips à EffectCraft puis les reprendre. Aucun outil ne
+supprime un clip, une timeline ou un fichier. `--allow-lua` ajoute un outil qui exécute n'importe quel Lua dans
+Resolve. Dans le `claude_desktop_config.json` de Claude Desktop :
+
+```json
+{ "mcpServers": { "davinci": { "command": "C:\\Users\\vous\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
+```
+
+### Limites
+
+- Les transitions, titres, effets et rampes de vitesse ne passent pas ; le zoom et la position d'un clip restent dans Resolve.
+- Avant la 21.1, Resolve ne donne pas la vitesse des clips aux scripts : craftlink la déduit de la plage source, et le signale.
+- La 21.1 gratuite n'accepte pas de débit donné par un script en H.264 : l'export suit la qualité réglée sur la page Deliver (environ 16 Mb/s en 1080p60 dans notre essai).
+- Testé sous Windows avec Resolve gratuit 21.1.2.10 : import, pose à l'image près, vitesse, repères, capture, export et remplacement de média.
+- Blackmagic ne documente pas ce que Lua peut faire dans la version gratuite : une mise à jour pourrait le changer.
+
 ## Adresses
 
 craftlink lit la connexion que chaque appli publie. Sans elle, ou pour choisir vous-même :
@@ -173,6 +214,8 @@ cargo test
 
 Le test `tests/roundtrip.rs` fait un aller-retour complet contre deux faux serveurs qui parlent
 le protocole des deux applis.
+`tests/resolve.rs` exécute le vrai script Lua dans LuaJIT, face à un faux Resolve gratuit privé des mêmes fonctions
+(demande un compilateur C).
 
 ## Licence
 
