@@ -2,20 +2,77 @@
 
 *[Version française](README.fr.md)*
 
-Send clips from **FilmCraft** to **EffectCraft**, then bring the rendered comp back into the
-timeline, with no manual export or import. It is the ArtCraft counterpart of Premiere's
-"Replace With After Effects Composition".
+Send clips from **DaVinci Resolve** (free edition included) or **FilmCraft** to **EffectCraft**, add your effects,
+then bring the rendered comp back into the timeline, with no manual export or import. It does what
+"Replace With After Effects Composition" does in Premiere. With its MCP server, Claude can also edit in Resolve.
 
-craftlink drives both apps through their JSON-lines control channel (`--control <port>`, see
-`docs/control-protocol.md` in each repository). The apps need no changes.
+| | Send clips | Bring the comp back |
+|---|---|---|
+| DaVinci Resolve | `craftlink resolve to-ec` | `craftlink resolve from-ec` |
+| FilmCraft | `craftlink to-ec` | `craftlink to-fc` |
+
+One Rust program, for Windows, Linux and macOS (not tested on macOS). The apps need no changes. craftlink is not
+affiliated with Blackmagic Design or ArtCraft.
 
 ## Install
 
+With Rust from https://rustup.rs (on Windows, it also asks for the Visual Studio C++ Build Tools):
+
 ```bash
-cargo install --path .
+cargo install --git https://github.com/ForetSereine/craftlink
 ```
 
-## Start the apps
+Run it again with `--force` to update; close Claude first if it uses the MCP server.
+
+## DaVinci Resolve (free edition included)
+
+The free edition refuses programs from outside, and
+since 21.1 runs no Python, but it still runs Lua scripts from its own menu. craftlink adds one there. It uses only
+what the free edition offers: no Studio feature is unlocked, and no network port is opened.
+
+```bash
+craftlink resolve install
+```
+
+Then, once per Resolve session, and after each `install`: open a project, **Workspace > Scripts > craftlink**.
+Nothing appears on screen. EffectCraft must run with its control channel open: `effectcraft --control 9877`.
+
+| Command | What it does |
+|---|---|
+| `craftlink resolve status` | checks that the script answers |
+| `craftlink resolve to-ec` | the selected clips (else the one under the playhead) become comps, trimmed and at the same speed; `--one-comp` puts them all in one comp, for effects across cuts |
+| `craftlink resolve from-ec` | renders the active comp and lays it above its original clips, on a new track; sent again, the clip already there plays the new render |
+| `craftlink resolve stop` | stops the script |
+
+Each render is a new file (`… v1.mov`, `… v2.mov`); the original clips stay in place.
+
+### MCP server
+
+`craftlink mcp` lets Claude, or another MCP client:
+
+- read the timeline and the media pool, and look at a frame;
+- make a timeline, import and place clips or music, add markers for the beats;
+- change a clip's speed, zoom, position, opacity or color;
+- send clips to EffectCraft, one comp each or all in one, and bring the render back;
+- export to MP4 and save the project.
+
+No tool deletes a clip, a timeline or a file. `--allow-lua` adds a tool that runs any Lua inside Resolve.
+In Claude Desktop's `claude_desktop_config.json`, with Claude closed:
+
+```json
+{ "mcpServers": { "davinci": { "command": "C:\\Users\\you\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
+```
+
+### Limits
+
+- Transitions, titles, effects and speed ramps are not carried over; a clip's zoom and position stay in Resolve.
+- Before 21.1 Resolve gives scripts no clip speed: craftlink works it out from the source range, and says so.
+- Free 21.1 takes no bit rate from scripts for H.264: the export uses the quality set on the Deliver page (about 16 Mb/s at 1080p60 in our test).
+- Tested on Windows with free Resolve 21.1.2.10 and EffectCraft 0.27.0, from the command line and from Claude
+  Desktop. On a 2 s round trip, all 120 frames came back in place. Not tested with a real Resolve on Linux or macOS, nor with Studio.
+- Blackmagic does not document what Lua may do in the free edition: an update could change it.
+
+## FilmCraft: start the apps
 
 If agents may already use the apps (FilmCraft: Settings › AI Integrations › **Let AI agents use this
 window**; EffectCraft: the ArtCraft Launcher's **Let AI agents use Craft apps**), craftlink finds them and
@@ -23,7 +80,8 @@ signs in by itself. EffectCraft then only opens and saves files in its agent fol
 (`Documents/ArtCraft/Agents/EffectCraft` by default): clips stored elsewhere fail, and renders go there
 unless `--out` names another folder it may use.
 
-For clips anywhere, open the control channel instead. FilmCraft requires a secret token shared through the environment (never put it in an argument or a committed file):
+For clips anywhere, open their JSON-lines control channel instead (see `docs/control-protocol.md` in each
+repository). FilmCraft requires a secret token shared through the environment (never put it in an argument or a committed file):
 
 ```bash
 export FILMCRAFT_CONTROL_TOKEN="$(openssl rand -hex 32)"
@@ -43,13 +101,7 @@ Run `craftlink` from the same terminal so it inherits `FILMCRAFT_CONTROL_TOKEN`.
 craftlink status
 ```
 
-## Windows (PowerShell)
-
-Install Rust from https://rustup.rs (it also asks for the Visual Studio C++ Build Tools), then:
-
-```powershell
-cargo install --git https://github.com/ForetSereine/craftlink
-```
+### On Windows (PowerShell)
 
 Start both apps from **one** PowerShell window, so craftlink inherits the token:
 
@@ -86,7 +138,7 @@ To drive the Nightly from an MCP client such as Claude, once agents are let in (
 filmcraft-cli.exe mcp --data-dir "%LOCALAPPDATA%\ArtCraft\Nightly\filmcraft" --when-closed error
 ```
 
-## Usage
+## FilmCraft: usage
 
 ### FilmCraft → EffectCraft
 
@@ -142,45 +194,6 @@ on Linux). Pick another file with `--links` or `CRAFTLINK_LINKS`.
 ```bash
 craftlink links
 ```
-
-## DaVinci Resolve (free edition included)
-
-craftlink also links **DaVinci Resolve** and EffectCraft. The free edition refuses programs from outside, and
-since 21.1 runs no Python, but it still runs Lua scripts from its own menu. craftlink adds one there. It uses only
-what the free edition offers: no Studio feature is unlocked, and no network port is opened.
-
-```bash
-craftlink resolve install
-```
-
-Then, once per Resolve session: open a project, **Workspace > Scripts > craftlink**.
-
-| Command | What it does |
-|---|---|
-| `craftlink resolve status` | checks that the script answers |
-| `craftlink resolve to-ec` | the selected clips (else the one under the playhead) become comps, trimmed and at the same speed; `--one-comp` puts them all in one comp, for effects across cuts |
-| `craftlink resolve from-ec` | renders the active comp and lays it above its original clips, on a new track; sent again, the clip already there plays the new render |
-| `craftlink resolve stop` | stops the script |
-
-Each render is a new file (`… v1.mov`, `… v2.mov`); the original clips stay in place.
-
-### MCP server
-
-`craftlink mcp` lets Claude, or another MCP client, read the timeline, import and place clips, add markers, look at
-a frame, export, and pass clips to EffectCraft and back. No tool deletes a clip, a timeline or a file.
-`--allow-lua` adds a tool that runs any Lua inside Resolve. In Claude Desktop's `claude_desktop_config.json`:
-
-```json
-{ "mcpServers": { "davinci": { "command": "C:\\Users\\you\\.cargo\\bin\\craftlink.exe", "args": ["mcp"] } } }
-```
-
-### Limits
-
-- Transitions, titles, effects and speed ramps are not carried over; a clip's zoom and position stay in Resolve.
-- Before 21.1 Resolve gives scripts no clip speed: craftlink works it out from the source range, and says so.
-- Free 21.1 takes no bit rate from scripts for H.264: the export uses the quality set on the Deliver page (about 16 Mb/s at 1080p60 in our test).
-- Tested on Windows with free Resolve 21.1.2.10: import, placement to the frame, speed, markers, stills, export and media replacement.
-- Blackmagic does not document what Lua may do in the free edition: an update could change it.
 
 ## Addresses
 
