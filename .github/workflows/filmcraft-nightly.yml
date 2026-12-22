@@ -1,0 +1,105 @@
+name: FilmCraft Nightly with agents (Windows)
+
+# Builds an unsigned, personal FilmCraft Nightly that agents and craftlink can drive in its window:
+# upstream FilmCraft at a pinned commit, plus patches/filmcraft-nightly-agents.patch.
+# Started by hand. Uses no secret and publishes nothing but this run's artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: FilmCraft commit to build (the patch must still apply)
+        default: c4e987c11c3b06e9f2d337421b6697ce7bb081d0
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Keep line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: craftlink
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/filmcraft
+          ref: ${{ inputs.ref }}
+          path: filmcraft
+          persist-credentials: false
+      # The commit FilmCraft itself pins for its bundled fonts.
+      - id: pins
+        shell: bash
+        working-directory: filmcraft
+        run: |
+          set -euo pipefail
+          fonts=$(grep -A3 'checkout-craft-fonts@' .github/workflows/nightly-build.yml | grep -oE '[0-9a-f]{40}' | head -1)
+          [[ $fonts =~ ^[0-9a-f]{40}$ ]]
+          echo "fonts=$fonts" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ steps.pins.outputs.fonts }}
+          path: craft-fonts
+          persist-credentials: false
+      - name: Apply the patch
+        shell: bash
+        working-directory: filmcraft
+        # Committed, so the version the app reports names the patched source, not upstream's.
+        run: |
+          set -euo pipefail
+          git apply --check --ignore-whitespace ../craftlink/patches/filmcraft-nightly-agents.patch
+          git apply --ignore-whitespace ../craftlink/patches/filmcraft-nightly-agents.patch
+          git -c user.name=craftlink -c user.email=craftlink@localhost commit -qam "Let agents use the Nightly window (craftlink patch)"
+          sha=$(git rev-parse HEAD)
+          date=$(date -u +%Y-%m-%d)
+          base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([0-9.]*\).*/\1/p' Cargo.toml | head -1)
+          {
+            echo "FILMCRAFT_BUILD_SHA=$sha"
+            echo "FILMCRAFT_BUILD_DATE=$date"
+            echo "FILMCRAFT_VERSION=$base-nightly.${date//-/}.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT.g${sha:0:12}"
+          } >> "$GITHUB_ENV"
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          rustup default stable
+      - name: Build
+        shell: pwsh
+        working-directory: filmcraft
+        env:
+          FILMCRAFT_BUILD_CHANNEL: nightly-v1
+          FILMCRAFT_REQUIRE_WINRES: "1"
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          cargo test --locked -p filmcraft --target x86_64-pc-windows-msvc nightly
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p filmcraft -p filmcraft-cli --features filmcraft/neural-voices --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir out
+          cp target/x86_64-pc-windows-msvc/release/{filmcraft,filmcraft-cli}.exe out/
+          cp filmcraft/LICENSE-MIT filmcraft/LICENSE-APACHE filmcraft/NOTICE filmcraft/ATTRIBUTION.md out/
+          cp craftlink/patches/filmcraft-nightly-agents.patch out/
+          for f in craft-fonts/fonts/*/OFL.txt; do cp "$f" "out/OFL-$(basename "$(dirname "$f")").txt"; done
+          (cd out && sha256sum *.exe | tee SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: filmcraft-nightly-agents-windows-x86_64
+          path: out
+          if-no-files-found: error
+          retention-days: 14

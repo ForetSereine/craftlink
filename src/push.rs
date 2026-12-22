@@ -47,14 +47,17 @@ pub fn to_effectcraft(fc: &mut FilmCraft, ec: &mut EffectCraft, links: &mut Link
             bail!("\"{}\" does not come from a file (nested sequence, title, generator…): nothing to send.", clip.name);
         };
         let mut warnings = Vec::new();
-        if (clip.speed - 1.0).abs() > 1e-9 || clip.reverse {
-            warnings.push(format!("{:.0}% speed{} ignored: the comp plays the footage at 100%", clip.speed * 100.0, if clip.reverse { " (reversed)" } else { "" }));
+        // EffectCraft stretches a layer from 1% to 9900%.
+        let (mut speed, mut reverse) = (clip.speed, clip.reverse);
+        if !(1.0 / 99.0..=100.0).contains(&speed) {
+            warnings.push(format!("{:.2}% speed is out of EffectCraft's range: the comp plays the footage at 100%", speed * 100.0));
+            (speed, reverse) = (1.0, false);
         }
 
         let item = ec.import(&path)?;
         let comp_name = format!("{} (FilmCraft {})", clip.name, clip.id);
         let comp = ec.new_comp(&comp_name, seq.width, seq.height, seq.rate.fps(), clip.duration_s())?;
-        ec.add_trimmed_layer(comp, item, clip.source_in_s(), clip.duration_s())?;
+        ec.add_trimmed_layer(comp, item, clip.source_in_s(), clip.duration_s(), speed, reverse, seq.rate.fps())?;
 
         links.upsert(Link {
             ec_project: project.clone(),
@@ -63,6 +66,7 @@ pub fn to_effectcraft(fc: &mut FilmCraft, ec: &mut EffectCraft, links: &mut Link
             fc_sequence: Some(seq.id),
             fc_clip: Some(clip.id),
             fc_start: Some(clip.start),
+            fc_retimed: (speed - 1.0).abs() > 1e-9 || reverse,
             source: Some(path),
             render: None,
             fc_item: None,
@@ -134,8 +138,17 @@ pub fn to_filmcraft(
     }
 
     let item = fc.import(&rendered)?;
-    let mode = mode.unwrap_or(if link.fc_clip.is_some() { Mode::Replace } else { Mode::Playhead });
+    // Replacing the media keeps the clip's own speed, which the render of a retimed clip already
+    // holds: it goes above the clip instead, at normal speed.
+    let mode = mode.unwrap_or(match link.fc_clip {
+        Some(_) if link.fc_retimed => Mode::Above,
+        Some(_) => Mode::Replace,
+        None => Mode::Playhead,
+    });
     let placed = match mode {
+        Mode::Replace if link.fc_retimed => {
+            bail!("The original clip has a speed change, which would apply a second time to the render; use --mode above (the render is imported: {rendered}).")
+        }
         Mode::Replace => {
             let Some(clip) = link.fc_clip else {
                 bail!("\"{}\" was not sent from FilmCraft: there is no original clip to replace (use --mode playhead).", info.name)

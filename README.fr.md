@@ -17,7 +17,12 @@ cargo install --path .
 
 ## Lancer les applis
 
-FilmCraft exige un jeton secret partagé par l'environnement (ne le mettez jamais en argument ni dans un fichier commité) :
+Si les agents ont déjà accès aux applis (FilmCraft : Settings › AI Integrations › **Let AI agents use this
+window** ; EffectCraft : **Let AI agents use Craft apps** dans l'ArtCraft Launcher), craftlink les trouve et
+s'authentifie tout seul. Les applis n'ouvrent et n'enregistrent alors que dans leurs dossiers d'agents : les
+clips rangés ailleurs échouent.
+
+Pour des clips rangés n'importe où, ouvrez plutôt le canal de contrôle. FilmCraft exige un jeton secret partagé par l'environnement (ne le mettez jamais en argument ni dans un fichier commité) :
 
 ```bash
 export FILMCRAFT_CONTROL_TOKEN="$(openssl rand -hex 32)"
@@ -59,6 +64,20 @@ craftlink status
 
 Si le pare-feu Windows pose la question, les applis n'écoutent que sur `127.0.0.1` : aucun accès depuis d'autres machines n'est nécessaire.
 
+## FilmCraft Nightly
+
+La Nightly officielle de FilmCraft refuse les agents et `--control`. `patches/filmcraft-nightly-agents.patch`
+lève ce blocage pour une version que vous compilez vous-même :
+
+- `--control <port>` marche s'il est donné explicitement, toujours avec un jeton ;
+- **Let AI agents use this window** est disponible, désactivé par défaut, et rangé dans le profil propre à la Nightly.
+
+Le workflow **FilmCraft Nightly with agents (Windows)** (onglet Actions, *Run workflow*) la compile avec
+le `filmcraft-cli.exe` correspondant et laisse les deux dans l'artefact du run. Cette version n'est pas signée et
+n'est pas une version d'ArtCraft. Copiez un projet avant de l'ouvrir dans une Nightly.
+
+craftlink prend d'abord la version stable, puis la Nightly ; `--channel nightly` impose la Nightly.
+
 ## Utilisation
 
 ### FilmCraft → EffectCraft
@@ -87,6 +106,7 @@ FilmCraft, puis :
 | Situation | Ce qui se passe |
 |---|---|
 | Compo venue de `to-ec` | le **clip d'origine est remplacé** par le rendu (`clip.replaceFromBin`) |
+| Pareil, mais le clip a une vitesse modifiée ou est inversé | le rendu est posé **au-dessus du clip d'origine** : il contient déjà la vitesse, qu'un clip remplacé appliquerait une deuxième fois |
 | Compo créée dans EffectCraft | le rendu est posé **sur une nouvelle piste, à la tête de lecture** |
 | Compo déjà renvoyée | le **même fichier est réécrit**, FilmCraft le relit (`media.refreshChanged`) : pas de doublon dans le chutier |
 
@@ -117,19 +137,19 @@ craftlink links
 
 ## Adresses
 
+craftlink lit la connexion que chaque appli publie. Sans elle, ou pour choisir vous-même :
+
 | | défaut | variables |
 |---|---|---|
-| FilmCraft | `127.0.0.1:9876` | `--fc`, `CRAFTLINK_FC`, `FILMCRAFT_CONTROL_PORT` |
-| EffectCraft | `127.0.0.1:9877` | `--ec`, `CRAFTLINK_EC`, `EFFECTCRAFT_CONTROL_PORT` |
+| FilmCraft | `127.0.0.1:9876` | `--fc`, `CRAFTLINK_FC`, `FILMCRAFT_CONTROL_PORT` ; jeton : `FILMCRAFT_CONTROL_TOKEN` |
+| EffectCraft | `127.0.0.1:9877` | `--ec`, `CRAFTLINK_EC`, `EFFECTCRAFT_CONTROL_PORT` ; jeton : lu dans le dossier de réglages d'EffectCraft, ou `EFFECTCRAFT_CONTROL_TOKEN` |
 
 ## Limites connues
 
-- La vitesse et l'inversion d'un clip FilmCraft ne sont pas reportées dans la compo (un
-  avertissement le signale).
+- Une vitesse constante (de 1 % à 10 000 %) et l'inversion sont reportées dans la compo.
 - Seuls les clips qui lisent un fichier peuvent partir vers EffectCraft (pas les séquences
   imbriquées, titres ni générateurs).
 - Pour `replace`, la séquence d'origine doit être la séquence active dans FilmCraft.
-- Le canal de contrôle d'EffectCraft n'a pas d'authentification : ne l'ouvrez que pendant que vous l'utilisez.
 - Testé contre des faux serveurs qui suivent le protocole documenté, pas encore contre les vraies applis.
 
 ## Tests

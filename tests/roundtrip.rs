@@ -6,6 +6,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use craftlink::auth;
 use craftlink::control::Client;
 use craftlink::effectcraft::{EffectCraft, RenderOptions};
 use craftlink::filmcraft::FilmCraft;
@@ -14,12 +15,22 @@ use craftlink::push::{self, Placed};
 use serde_json::{Value, json};
 
 const TPS: i64 = 254_016_000_000;
-const TOKEN: &str = "ab12";
+const TOKEN: &str = "abababababababababababababababababababababababababababababababab";
+const EC_TOKEN: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 type Log = Arc<Mutex<Vec<(String, Value)>>>;
 
+/// How a mock server lets clients in.
+#[derive(Clone, Copy, PartialEq)]
+enum Auth {
+    /// The challenge handshake (current apps).
+    Handshake(&'static str),
+    /// The token in each request (FilmCraft before the handshake).
+    PerRequest(&'static str),
+}
+
 /// Starts a mock server; `handle(command, params)` answers each `engine.execute`.
-fn serve(token: Option<&'static str>, mut handle: impl FnMut(&str, &Value) -> Result<Value, String> + Send + 'static) -> (String, Log) {
+fn serve(auth: Auth, mut handle: impl FnMut(&str, &Value) -> Result<Value, String> + Send + 'static) -> (String, Log) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     let log: Log = Arc::default();
@@ -29,11 +40,37 @@ fn serve(token: Option<&'static str>, mut handle: impl FnMut(&str, &Value) -> Re
             let mut s = stream.unwrap();
             let mut r = BufReader::new(s.try_clone().unwrap());
             let mut line = String::new();
+            let (mut nonces, mut signed_in) = (None, false);
             while r.read_line(&mut line).unwrap_or(0) > 0 {
                 let req: Value = serde_json::from_str(&line).unwrap();
                 line.clear();
                 let id = req["id"].clone();
-                if let Some(t) = token
+                if let Auth::Handshake(t) = auth
+                    && !signed_in
+                {
+                    let p = &req["params"];
+                    let reply = match (req["method"].as_str(), nonces.take()) {
+                        (Some("auth.challenge"), None) => {
+                            let (c, n) = (p["clientNonce"].as_str().unwrap().to_string(), auth::nonce().unwrap());
+                            let proof = auth::server_proof(t, &c, &n).unwrap();
+                            let r = json!({"serverNonce": n, "serverProof": proof});
+                            nonces = Some((c, n));
+                            Some(r)
+                        }
+                        (Some("auth"), Some((c, n))) if p["proof"].as_str() == Some(&auth::client_proof(t, &c, &n).unwrap()) => {
+                            signed_in = true;
+                            Some(json!({"authenticated": true}))
+                        }
+                        _ => None,
+                    };
+                    let Some(r) = reply else {
+                        writeln!(s, "{}", json!({"id": id, "ok": false, "error": "authentication required"})).unwrap();
+                        break;
+                    };
+                    writeln!(s, "{}", json!({"id": id, "ok": true, "result": r})).unwrap();
+                    continue;
+                }
+                if let Auth::PerRequest(t) = auth
                     && req["token"].as_str() != Some(t)
                 {
                     writeln!(s, "{}", json!({"id": id, "ok": false, "error": "bad token, closing the connection"})).unwrap();
@@ -59,16 +96,20 @@ fn calls(log: &Log, cmd: &str) -> Vec<Value> {
 }
 
 fn fake_filmcraft() -> (String, Log) {
+    fake_filmcraft_with(Auth::Handshake(TOKEN), 1.0, false)
+}
+
+fn fake_filmcraft_with(auth: Auth, speed: f64, reverse: bool) -> (String, Log) {
     let mut next_item = 100;
     let mut media: Vec<(u64, String)> = vec![(7, "/media/plan.mov".into())];
-    serve(Some(TOKEN), move |cmd, p| match cmd {
+    serve(auth, move |cmd, p| match cmd {
         "project.inspect" => Ok(json!({"name": "Short film"})),
         "sequence.inspect" => Ok(json!({
             "id": 3, "name": "Montage", "playhead": 0,
             "settings": {"width": 1920, "height": 1080, "frame_rate": {"num": 25, "den": 1}},
             "selection": [41, 90],
             "video": [{"id": 1, "name": "V1", "items": [
-                {"clip": 41, "item": 7, "name": "plan.mov", "start": 10 * TPS, "duration": 4 * TPS, "sourceIn": 2 * TPS, "speed": 1.0, "reverse": false}
+                {"clip": 41, "item": 7, "name": "plan.mov", "start": 10 * TPS, "duration": 4 * TPS, "sourceIn": 2 * TPS, "speed": speed, "reverse": reverse}
             ]}],
             "audio": [{"id": 2, "name": "A1", "items": [{"clip": 90, "item": 7}]}],
         })),
@@ -91,12 +132,13 @@ fn fake_filmcraft() -> (String, Log) {
 fn fake_effectcraft() -> (String, Log) {
     let mut queue: Vec<Value> = vec![json!({"id": 1, "statusLabel": "Queued", "outputPath": "/autre.mov"})];
     let mut polls = 0;
-    serve(None, move |cmd, p| match cmd {
+    serve(Auth::Handshake(EC_TOKEN), move |cmd, p| match cmd {
         "project.summary" => Ok(json!({"path": "/projets/fx.ecproj", "activeComp": 12})),
         "comp.info" => Ok(json!({"id": 12, "name": "plan.mov (FilmCraft 41)", "duration": 4.0})),
         "file.import" => Ok(json!({"items": [5]})),
         "comp.new" => Ok(json!({"comp": 12})),
         "layer.addItem" => Ok(json!({"layer": 1})),
+        "layer.timeStretch" | "layer.timing" => Ok(Value::Null),
         "renderQueue.list" => {
             // The render goes through "Rendering" before "Done".
             if queue.iter().any(|i| i["statusLabel"] == "Rendering") {
@@ -146,7 +188,7 @@ fn round_trip_filmcraft_effectcraft() {
     let (fc_addr, fc_log) = fake_filmcraft();
     let (ec_addr, ec_log) = fake_effectcraft();
     let mut fc = FilmCraft(Client::new("FilmCraft", fc_addr, Some(TOKEN.into())));
-    let mut ec = EffectCraft(Client::new("EffectCraft", ec_addr, None));
+    let mut ec = EffectCraft(Client::new("EffectCraft", ec_addr, Some(EC_TOKEN.into())));
     let mut links = Links::load(&dir.join("links.json")).unwrap();
 
     // 1. FilmCraft → EffectCraft: only the selected video clip goes (not audio clip 90).
@@ -192,10 +234,52 @@ fn round_trip_filmcraft_effectcraft() {
 
 #[test]
 fn wrong_filmcraft_token() {
-    let (fc_addr, _) = fake_filmcraft();
-    let mut fc = FilmCraft(Client::new("FilmCraft", fc_addr, Some("wrong".into())));
+    let (fc_addr, log) = fake_filmcraft();
+    let mut fc = FilmCraft(Client::new("FilmCraft", fc_addr, Some(EC_TOKEN.into())));
     let e = fc.ping().unwrap_err();
-    assert!(format!("{e:#}").contains("bad token"), "{e:#}");
+    assert!(format!("{e:#}").contains("does not hold the token"), "{e:#}");
+    assert!(log.lock().unwrap().is_empty());
+}
+
+/// FilmCraft before the handshake: the token goes with each request, unless its connection was published.
+#[test]
+fn older_filmcraft() {
+    let (addr, _) = fake_filmcraft_with(Auth::PerRequest(TOKEN), 1.0, false);
+    let client = || Client::new("FilmCraft", addr.clone(), Some(TOKEN.into()));
+    let mut fc = FilmCraft(client());
+    assert_eq!(fc.ping().unwrap(), "Short film");
+    assert_eq!(fc.ping().unwrap(), "Short film");
+    drop(fc); // the mock serves one connection at a time
+    let e = format!("{:#}", FilmCraft(client().handshake_only()).ping().unwrap_err());
+    assert!(e.contains("refused to sign in"), "{e}");
+}
+
+/// A clip at 25% reversed: the layer is stretched to 400% backward, and the render goes above the
+/// clip, whose own speed would apply again.
+#[test]
+fn a_retimed_clip_keeps_its_speed() {
+    let dir = std::env::temp_dir().join(format!("craftlink-speed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (reverse, percent, start) in [(false, 400.0, -8.0), (true, -400.0, 8.0 + 4.0 - 1.0 / 25.0)] {
+        let (fc_addr, fc_log) = fake_filmcraft_with(Auth::Handshake(TOKEN), 0.25, reverse);
+        let (ec_addr, ec_log) = fake_effectcraft();
+        let mut fc = FilmCraft(Client::new("FilmCraft", fc_addr, Some(TOKEN.into())));
+        let mut ec = EffectCraft(Client::new("EffectCraft", ec_addr, Some(EC_TOKEN.into())));
+        let mut links = Links::load(&dir.join(format!("links-{reverse}.json"))).unwrap();
+        let sent = push::to_effectcraft(&mut fc, &mut ec, &mut links, &[]).unwrap();
+        assert!(sent[0].warnings.is_empty());
+        assert_eq!(calls(&ec_log, "layer.timeStretch")[0], json!({"comp": 12, "layers": [1], "percent": percent, "hold": "in"}));
+        assert_eq!(calls(&ec_log, "layer.timing")[0], json!({"comp": 12, "layers": [1], "start": start, "in": 0.0, "out": 4.0}));
+
+        let opts = RenderOptions { format: "prores".into(), prores_profile: None, alpha: false, timeout: Duration::from_secs(10) };
+        let d = push::to_filmcraft(&mut fc, &mut ec, &mut links, None, None, &opts, &dir, |_| {}).unwrap();
+        assert_eq!(d.placed, Placed::Placed { clips: vec![500] });
+        assert_eq!(calls(&fc_log, "timeline.place")[0]["time"], json!(10 * TPS));
+        assert!(calls(&fc_log, "clip.replaceFromBin").is_empty());
+        let e = push::to_filmcraft(&mut fc, &mut ec, &mut links, None, Some(push::Mode::Replace), &opts, &dir, |_| {}).unwrap_err();
+        assert!(format!("{e:#}").contains("--mode above"), "{e:#}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

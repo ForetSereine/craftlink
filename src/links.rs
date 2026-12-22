@@ -17,6 +17,9 @@ pub struct Link {
     pub fc_clip: Option<u64>,
     /// Position of the original clip in the sequence, in ticks.
     pub fc_start: Option<i64>,
+    /// The clip had a speed change or played backward: the render already holds it.
+    #[serde(default)]
+    pub fc_retimed: bool,
     /// Source file of the original clip.
     pub source: Option<String>,
     /// Last render sent to FilmCraft, and the FilmCraft project item that reads it.

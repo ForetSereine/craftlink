@@ -1,0 +1,154 @@
+diff --git a/apps/filmcraft/src/main.rs b/apps/filmcraft/src/main.rs
+index 119be51..94e9295 100644
+--- a/apps/filmcraft/src/main.rs
++++ b/apps/filmcraft/src/main.rs
+@@ -201,8 +201,8 @@ fn nightly_cli_override_error(nightly: bool, launch: &Launch) -> Option<&'static
+     if !nightly {
+         return None;
+     }
+-    if launch.control.port.is_some() || launch.control_input_only {
+-        return Some("filmcraft: a nightly-v1 start does not start the stable control server; drive FilmCraft Nightly through ArtCraft Launcher");
++    if launch.control_input_only && launch.control.port.is_none() {
++        return Some("filmcraft: --control-input-only needs an explicit --control <port> on a nightly-v1 start");
+     }
+     if launch.data_dir.is_some() {
+         return Some("filmcraft: nightly-v1 cannot be combined with --data-dir; use --launch-profile nightly-v1 --profile-root <dir>");
+@@ -210,6 +210,12 @@ fn nightly_cli_override_error(nightly: bool, launch: &Launch) -> Option<&'static
+     None
+ }
+ 
++/// Whether the control options (port, token) are read from the environment too. A Nightly start does
++/// so only once `--control` named a port, so a variable meant for stable never opens its server.
++fn resolves_control(nightly: bool, launch: &Launch) -> bool {
++    !nightly || launch.control.port.is_some()
++}
++
+ fn reject_nightly_cli_overrides(nightly: bool, launch: &Launch) {
+     if let Some(error) = nightly_cli_override_error(nightly, launch) {
+         eprintln!("{error}");
+@@ -241,8 +247,9 @@ fn main() -> eframe::Result {
+     }
+     // First, so the panic hook and every start-up record are logged.
+     let logger = craft::platform::logs::install(craft::platform::logs::LogNames::new("filmcraft"));
+-    // A Nightly start inherits no stable control server: the Launcher protocol has no per-launch
+-    // options, and a nightly must never share stable's socket or port.
++    // A Nightly start inherits no stable control server: only an explicit `--control <port>` opens
++    // one, never `FILMCRAFT_CONTROL_PORT` alone. The token stays required, and a port stable already
++    // holds is a bind error the window reports.
+     let mut launch = match args::parse(arguments.clone()) {
+         Ok(Cli::Run(l)) => l,
+         Ok(Cli::Help) => {
+@@ -259,7 +266,9 @@ fn main() -> eframe::Result {
+         }
+     };
+     reject_nightly_cli_overrides(nightly, &launch);
+-    if !nightly && let Err(e) = args::resolve_control(&mut launch) {
++    if resolves_control(nightly, &launch)
++        && let Err(e) = args::resolve_control(&mut launch)
++    {
+         tell(&format!("filmcraft: {e}\n\n{}", args::USAGE), true);
+         std::process::exit(2);
+     }
+@@ -748,22 +757,22 @@ fn app_creator(
+ /// suite's `AI-MCP` flag the ArtCraft Launcher's switch, Settings › AI agents), the agent link serves the control channel for `filmcraft-cli mcp` and publishes
+ /// `agent-connection.json` in the data folder (`filmcraft_ui_egui::agents`). `--control` manages its
+ /// own server for the whole run instead. A Nightly build is not the app the launcher's switch names,
+-/// so it takes no agents this way.
++/// so only its own setting lets agents in, and its link lives in the Nightly profile: stable's
++/// connection file, token and settings are never touched.
+ fn agents(control_port: Option<u16>, data_dir: Option<std::path::PathBuf>, ctx: &egui::Context) -> filmcraft_ui_egui::agents::Agents {
+     use craft::automation::agents::{AgentLink, AgentSwitch, remove_stale_connection};
+-    if launch_profile::current().is_nightly() {
+-        return Default::default();
+-    }
++    let nightly = launch_profile::current().is_nightly();
+     // A file a crashed launch left behind names a port nothing serves.
+     if let Some(dir) = &data_dir {
+         remove_stale_connection(dir);
+     }
+     let wake = ctx.clone();
+-    // The launcher's app list names FilmCraft by its catalog id, the same as the Nightly profile's.
+-    let switch = AgentSwitch::watch(profile_root::APP_ID, move || wake.request_repaint());
++    // The launcher's app list names FilmCraft by its catalog id, the same as the Nightly profile's:
++    // that consent is for stable, so a Nightly follows its own Settings ▸ AI Integrations alone.
++    let switch = if nightly { AgentSwitch::fixed(false, false) } else { AgentSwitch::watch(profile_root::APP_ID, move || wake.request_repaint()) };
+     match control_port {
+         Some(port) => filmcraft_ui_egui::agents::Agents::managed_by_launch(port, switch),
+-        None => filmcraft_ui_egui::agents::Agents::new(AgentLink::new(data_dir, format!("FilmCraft {}", version_text())), switch),
++        None => filmcraft_ui_egui::agents::Agents::new(AgentLink::new(data_dir, format!("{} {}", filmcraft_ui_egui::os_window::name(), version_text())), switch),
+     }
+ }
+ 
+@@ -993,16 +1002,29 @@ mod tests {
+         super::reject_nightly_cli_overrides(false, &stable_overrides);
+ 
+         let control = parse_run(&["--control", "9886"]);
+-        assert!(super::nightly_cli_override_error(true, &control).unwrap().contains("control server"));
++        assert_eq!(super::nightly_cli_override_error(true, &control), None, "an explicit port is the user's own choice");
+ 
+         let mut input_only = plain.clone();
+         input_only.control_input_only = true;
+-        assert!(super::nightly_cli_override_error(true, &input_only).unwrap().contains("control server"));
++        assert!(super::nightly_cli_override_error(true, &input_only).unwrap().contains("--control <port>"));
+ 
+         let data_dir = parse_run(&["--data-dir", "/tmp/custom"]);
+         assert!(super::nightly_cli_override_error(true, &data_dir).unwrap().contains("--data-dir"));
+     }
+ 
++    /// `FILMCRAFT_CONTROL_PORT` set for stable never opens a Nightly's server; `--control` does.
++    #[test]
++    fn a_nightly_reads_control_variables_only_after_an_explicit_port() {
++        let parse_run = |argv: &[&str]| match crate::args::parse(argv.iter().map(std::ffi::OsString::from)) {
++            Ok(crate::args::Cli::Run(launch)) => launch,
++            other => panic!("expected Run launch, got {other:?}"),
++        };
++        let (plain, control) = (parse_run(&["--empty"]), parse_run(&["--control", "9886"]));
++        assert!(!super::resolves_control(true, &plain));
++        assert!(super::resolves_control(true, &control));
++        assert!(super::resolves_control(false, &plain) && super::resolves_control(false, &control));
++    }
++
+     /// Start-up registers the hardware decoders whether or not anything is logged (no logger is
+     /// installed here, as in a normal run).
+     #[test]
+diff --git a/crates/ui-egui/src/agents.rs b/crates/ui-egui/src/agents.rs
+index 89371ef..38e96cc 100644
+--- a/crates/ui-egui/src/agents.rs
++++ b/crates/ui-egui/src/agents.rs
+@@ -46,7 +46,7 @@ impl Agents {
+     }
+ 
+     /// Whether this window can take agents at all: it runs the agent link, or `--control` serves
+-    /// one. A Nightly launch has neither, so turning agents on would connect nothing.
++    /// one. A window with neither (the default) would connect nothing by turning agents on.
+     pub fn can_take_agents(&self) -> bool {
+         self.link.is_some() || self.launch_flags.is_some()
+     }
+diff --git a/crates/ui-egui/src/panels/settings.rs b/crates/ui-egui/src/panels/settings.rs
+index c5ff82c..4f775c1 100644
+--- a/crates/ui-egui/src/panels/settings.rs
++++ b/crates/ui-egui/src/panels/settings.rs
+@@ -928,7 +928,7 @@ impl SettingsModel<'_> {
+         let status = self.app.agents.status();
+         let mut changed = false;
+         if !self.app.agents.can_take_agents() {
+-            // A Nightly launch runs no agent link: offering the switch would connect nothing.
++            // This launch runs no agent link: offering the switch would connect nothing.
+             text_line(
+                 ui,
+                 tl!(
+diff --git a/docs/agents.md b/docs/agents.md
+index 0073b19..ef8e04b 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -41,7 +41,9 @@ and no token.
+    default; Allow Agent Control stays on), then select **OK** to save it. The open app then serves
+    its agent link (below) at once, without a restart, and the page says the port agents can connect
+    on. With the suite's `AI-MCP` flag the ArtCraft Launcher's switch lets agents in instead
+-   (below). A Nightly FilmCraft can't take agents in its window; use `mcp --headless` with it. A
++   (below). A Nightly FilmCraft has its own setting and keeps its link in its own profile: start
++   `mcp --data-dir <Nightly profile> --when-closed error` for it (on Windows
++   `%LOCALAPPDATA%\ArtCraft\Nightly\filmcraft`), or give it `--control <port>`. A
+    FilmCraft started with `--control` (or with `FILMCRAFT_CONTROL_PORT` set) serves only that channel
+    and publishes no connection file, so plain `mcp` can't find it: start FilmCraft without
+    `--control` and with `FILMCRAFT_CONTROL_PORT` unset, or use the bridge (below). Control Port picks the port;

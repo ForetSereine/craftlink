@@ -2,7 +2,8 @@
 //!
 //! One request per line: `{"id", "method", "params"[, "token"]}`;
 //! one reply per line: `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error"}`.
-//! See `docs/control-protocol.md` in each of the two repositories.
+//! A connection signs in first ([`crate::auth`]); releases from before that sent the token with every
+//! request, which still works here. See `docs/control-protocol.md` in each of the two repositories.
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -10,6 +11,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
+
+use crate::auth;
 
 /// Both apps time a request out after 60 s; the client waits a little longer.
 const READ_TIMEOUT: Duration = Duration::from_secs(90);
@@ -26,6 +29,10 @@ pub struct Client {
     token: Option<String>,
     conn: Option<Conn>,
     next_id: u64,
+    /// The app predates the sign-in: each request carries the token.
+    legacy: bool,
+    /// Whether an app that refuses the handshake may be sent the token itself.
+    allow_legacy: bool,
 }
 
 /// A failed send. `retry` is true when the server cannot have run anything (the connection was
@@ -36,9 +43,15 @@ struct SendError {
 }
 
 impl Client {
-    /// `token`: sent with every request (FilmCraft requires one, EffectCraft has none).
     pub fn new(app: &'static str, addr: impl Into<String>, token: Option<String>) -> Self {
-        Self { app, addr: addr.into(), token, conn: None, next_id: 1 }
+        Self { app, addr: addr.into(), token, conn: None, next_id: 1, legacy: false, allow_legacy: true }
+    }
+
+    /// Never sends the token itself: for an app that published its connection, which always knows the
+    /// handshake (what refuses it there is another program on a reused port).
+    pub fn handshake_only(mut self) -> Self {
+        self.allow_legacy = false;
+        self
     }
 
     pub fn app(&self) -> &'static str {
@@ -53,7 +66,7 @@ impl Client {
             .next()
             .ok_or_else(|| anyhow!("{}: address not found `{}`", self.app, self.addr))?;
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-            .map_err(|e| anyhow!("{app} is not answering on {addr} ({e}). Start it with `--control <port>`.", app = self.app, addr = self.addr))?;
+            .map_err(|e| anyhow!("{app} is not answering on {addr} ({e}). Turn agents on in its settings, or start it with `--control <port>`.", app = self.app, addr = self.addr))?;
         stream.set_read_timeout(Some(READ_TIMEOUT))?;
         stream.set_write_timeout(Some(READ_TIMEOUT))?;
         stream.set_nodelay(true).ok();
@@ -65,7 +78,13 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let mut req = json!({"id": id, "method": method, "params": params});
-        if let Some(t) = &self.token {
+        let reused = self.conn.is_some();
+        if !reused {
+            self.sign_in()?;
+        }
+        if self.legacy
+            && let Some(t) = &self.token
+        {
             req["token"] = json!(t);
         }
         let mut line = serde_json::to_string(&req)?;
@@ -73,11 +92,10 @@ impl Client {
 
         // A reused connection may have been closed by the server (FilmCraft closes it after two
         // minutes without traffic): only then, reconnect and send once more.
-        let reused = self.conn.is_some();
         let reply = match self.send(&line) {
             Ok(r) => r,
             Err(SendError { retry: true, .. }) if reused => {
-                self.conn = None;
+                self.sign_in()?;
                 self.send(&line).map_err(|e| e.err)?
             }
             Err(e) => return Err(e.err),
@@ -97,6 +115,46 @@ impl Client {
             }
             Err(anyhow!("{}: {method}: {msg}", self.app))
         }
+    }
+
+    /// Opens a connection and signs in on it: the challenge handshake, else (an older app, which
+    /// refuses it) the token in each request.
+    fn sign_in(&mut self) -> Result<()> {
+        self.conn = Some(self.connect()?);
+        let Some(token) = self.token.clone().filter(|_| !self.legacy) else { return Ok(()) };
+        let client = auth::nonce()?;
+        let challenge = self.exchange("auth.challenge", json!({"clientNonce": client}));
+        let Some(r) = challenge.ok().filter(|r| r["ok"] == true) else {
+            if !self.allow_legacy {
+                self.conn = None;
+                bail!("{} on {} refused to sign in: restart the app, or another program took its port", self.app, self.addr);
+            }
+            self.legacy = true;
+            self.conn = Some(self.connect()?);
+            return Ok(());
+        };
+        let (server, proof) = (r["result"]["serverNonce"].as_str().unwrap_or(""), r["result"]["serverProof"].as_str().unwrap_or(""));
+        let answer = auth::check_server(&token, &client, server, proof)
+            .and_then(|()| auth::client_proof(&token, &client, server))
+            .and_then(|proof| self.exchange("auth", json!({"proof": proof})));
+        match answer {
+            Ok(r) if r["ok"] == true => Ok(()),
+            Ok(_) => {
+                self.conn = None;
+                bail!("{} refused the token", self.app)
+            }
+            Err(e) => {
+                self.conn = None;
+                Err(e.context(format!("signing in to {} on {}", self.app, self.addr)))
+            }
+        }
+    }
+
+    /// One sign-in request and its reply, as they are on the wire.
+    fn exchange(&mut self, method: &str, params: Value) -> Result<Value> {
+        let line = format!("{}\n", json!({"id": 0, "method": method, "params": params}));
+        let reply = self.send(&line).map_err(|e| e.err)?;
+        serde_json::from_str(&reply).with_context(|| format!("{}: unreadable reply", self.app))
     }
 
     /// `engine.execute {command, params}`: any engine command, never a dialog.

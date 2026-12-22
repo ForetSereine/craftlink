@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use craftlink::control::Client;
+use craftlink::discover::{self, Channel, Target};
 use craftlink::effectcraft::{EffectCraft, RenderOptions};
 use craftlink::filmcraft::FilmCraft;
 use craftlink::links::Links;
@@ -12,18 +13,22 @@ use craftlink::push::{self, Mode, Placed};
 
 /// Sends clips from FilmCraft to EffectCraft, and EffectCraft comps back to FilmCraft.
 ///
-/// Both apps must be running with their control channel open:
+/// Both apps must be open and let agents in: turn it on in their settings, or start them with
 ///   FILMCRAFT_CONTROL_TOKEN=<64 hex> filmcraft --control 9876
 ///   effectcraft --control 9877
+/// craftlink then finds them, FilmCraft Nightly included.
 #[derive(Parser)]
 #[command(version, verbatim_doc_comment)]
 struct Cli {
-    /// Address of FilmCraft's control channel.
-    #[arg(long, global = true, env = "CRAFTLINK_FC", default_value_t = default_addr("FILMCRAFT_CONTROL_PORT", 9876))]
-    fc: String,
-    /// Address of EffectCraft's control channel.
-    #[arg(long, global = true, env = "CRAFTLINK_EC", default_value_t = default_addr("EFFECTCRAFT_CONTROL_PORT", 9877))]
-    ec: String,
+    /// Address of FilmCraft's control channel (default: found by itself).
+    #[arg(long, global = true, env = "CRAFTLINK_FC")]
+    fc: Option<String>,
+    /// Address of EffectCraft's control channel (default: found by itself).
+    #[arg(long, global = true, env = "CRAFTLINK_EC")]
+    ec: Option<String>,
+    /// Which FilmCraft to use.
+    #[arg(long, global = true, env = "CRAFTLINK_CHANNEL", value_enum, default_value_t)]
+    channel: Channel,
     /// File holding the comp ↔ clip links.
     #[arg(long, global = true, env = "CRAFTLINK_LINKS")]
     links: Option<PathBuf>,
@@ -48,8 +53,8 @@ enum Cmd {
         /// Comp (id or name); default: the active comp.
         #[arg(long)]
         comp: Option<String>,
-        /// Where the render goes. Default: `replace` for a comp sent from FilmCraft,
-        /// `playhead` otherwise; and just a file refresh when the render was already sent.
+        /// Where the render goes. Default: `replace` for a comp sent from FilmCraft (`above` when
+        /// that clip has a speed change), `playhead` otherwise; and just a file refresh when the render was already sent.
         #[arg(long, value_enum)]
         mode: Option<Mode>,
         /// Render format (prores, h264, hevc, webm, …).
@@ -72,18 +77,17 @@ enum Cmd {
     Links,
 }
 
-fn default_addr(port_var: &str, port: u16) -> String {
-    let port = std::env::var(port_var).ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(port);
-    format!("127.0.0.1:{port}")
+fn filmcraft(t: &Target) -> FilmCraft {
+    FilmCraft(client("FilmCraft", t))
 }
 
-fn filmcraft(addr: &str) -> FilmCraft {
-    let token = std::env::var("FILMCRAFT_CONTROL_TOKEN").ok().filter(|t| !t.is_empty());
-    FilmCraft(Client::new("FilmCraft", addr, token))
+fn effectcraft(t: &Target) -> EffectCraft {
+    EffectCraft(client("EffectCraft", t))
 }
 
-fn effectcraft(addr: &str) -> EffectCraft {
-    EffectCraft(Client::new("EffectCraft", addr, None))
+fn client(app: &'static str, t: &Target) -> Client {
+    let c = Client::new(app, t.addr.clone(), t.token.clone());
+    if t.published { c.handshake_only() } else { c }
 }
 
 fn main() -> ExitCode {
@@ -99,24 +103,25 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     let links_path = cli.links.clone().unwrap_or_else(Links::default_path);
+    let (fc, ec) = (discover::filmcraft(cli.fc.as_deref(), cli.channel), discover::effectcraft(cli.ec.as_deref()));
     match cli.cmd {
         Cmd::Status => {
             let mut ok = true;
-            match filmcraft(&cli.fc).ping() {
-                Ok(p) => println!("FilmCraft   {}  ✓ project \"{p}\"", cli.fc),
+            match filmcraft(&fc).ping() {
+                Ok(p) => println!("FilmCraft   {}  ✓ project \"{p}\"  [{}]", fc.addr, fc.label),
                 Err(e) => {
                     ok = false;
-                    println!("FilmCraft   {}  ✗ {e:#}", cli.fc);
-                    if std::env::var_os("FILMCRAFT_CONTROL_TOKEN").is_none() {
-                        println!("            FILMCRAFT_CONTROL_TOKEN is not set: FilmCraft requires it, with the same value the app was given.");
+                    println!("FilmCraft   {}  ✗ {e:#}", fc.addr);
+                    if fc.token.is_none() {
+                        println!("            No token: turn on Settings › AI Integrations › Let AI agents use this window, or set FILMCRAFT_CONTROL_TOKEN to the value given to --control.");
                     }
                 }
             }
-            match effectcraft(&cli.ec).ping() {
-                Ok(p) => println!("EffectCraft {}  ✓ {p}", cli.ec),
+            match effectcraft(&ec).ping() {
+                Ok(p) => println!("EffectCraft {}  ✓ {p}  [{}]", ec.addr, ec.label),
                 Err(e) => {
                     ok = false;
-                    println!("EffectCraft {}  ✗ {e:#}", cli.ec);
+                    println!("EffectCraft {}  ✗ {e:#}", ec.addr);
                 }
             }
             println!("Links       {}", links_path.display());
@@ -126,7 +131,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Cmd::ToEc { clips } => {
             let mut links = Links::load(&links_path)?;
-            let sent = push::to_effectcraft(&mut filmcraft(&cli.fc), &mut effectcraft(&cli.ec), &mut links, &clips)?;
+            let sent = push::to_effectcraft(&mut filmcraft(&fc), &mut effectcraft(&ec), &mut links, &clips)?;
             for s in sent {
                 println!("✓ clip {} \"{}\" → comp {} \"{}\"", s.clip, s.clip_name, s.comp, s.comp_name);
                 for w in s.warnings {
@@ -148,7 +153,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     let _ = std::io::stderr().flush();
                 }
             };
-            let d = push::to_filmcraft(&mut filmcraft(&cli.fc), &mut effectcraft(&cli.ec), &mut links, comp.as_deref(), mode, &opts, &out, progress)?;
+            let d = push::to_filmcraft(&mut filmcraft(&fc), &mut effectcraft(&ec), &mut links, comp.as_deref(), mode, &opts, &out, progress)?;
             eprintln!();
             println!("✓ \"{}\" rendered: {}", d.comp_name, d.render);
             match d.placed {
