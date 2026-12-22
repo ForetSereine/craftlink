@@ -90,7 +90,8 @@ besoin de son jeton : ajoutez `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` au b
 - Avant la 21.1, Resolve ne donne pas la vitesse des clips aux scripts : craftlink la déduit de la plage source, et le signale.
 - La 21.1 gratuite n'accepte pas de débit donné par un script en H.264 : l'export suit la qualité réglée sur la page Deliver (environ 16 Mb/s en 1080p60 dans notre essai).
 - Testé sous Windows avec Resolve gratuit 21.1.2.10 et EffectCraft 0.27.0, en ligne de commande et depuis Claude
-  Desktop. Sur un aller-retour de 2 s, les 120 images sont revenues à leur place. Pas testé avec un vrai Resolve
+  Desktop. Sur un aller-retour de 2 s, les 120 images sont revenues à leur place ; une séquence FilmCraft de 100
+  clips, dont 55 ralentis, accélérés ou inversés, est arrivée identique à l'image près. Pas testé avec un vrai Resolve
   sous Linux ou macOS, ni avec Studio.
 - Blackmagic ne documente pas ce que Lua peut faire dans la version gratuite : une mise à jour pourrait le changer.
 

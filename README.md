@@ -85,7 +85,8 @@ add `"env": { "FILMCRAFT_CONTROL_TOKEN": "…" }` to the block above.
 - Before 21.1 Resolve gives scripts no clip speed: craftlink works it out from the source range, and says so.
 - Free 21.1 takes no bit rate from scripts for H.264: the export uses the quality set on the Deliver page (about 16 Mb/s at 1080p60 in our test).
 - Tested on Windows with free Resolve 21.1.2.10 and EffectCraft 0.27.0, from the command line and from Claude
-  Desktop. On a 2 s round trip, all 120 frames came back in place. Not tested with a real Resolve on Linux or macOS, nor with Studio.
+  Desktop. On a 2 s round trip, all 120 frames came back in place; a FilmCraft sequence of 100 clips, 55 of them
+  slowed, sped up or reversed, arrived the same to the frame. Not tested with a real Resolve on Linux or macOS, nor with Studio.
 - Blackmagic does not document what Lua may do in the free edition: an update could change it.
 
 ## FilmCraft: start the apps
