@@ -2,12 +2,12 @@
 //!
 //! One request per line: `{"id", "method", "params"[, "token"]}`;
 //! one reply per line: `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error"}`.
-//! A connection signs in first ([`crate::auth`]); releases from before that sent the token with every
-//! request, which still works here. See `docs/control-protocol.md` in each of the two repositories.
+//! A connection signs in first ([`crate::auth`]); [`Client::legacy_token`] serves the
+//! releases from before that. See `docs/control-protocol.md` in each of the two repositories.
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ use crate::auth;
 /// Both apps time a request out after 60 s; the client waits a little longer.
 const READ_TIMEOUT: Duration = Duration::from_secs(90);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Both apps close a connection after 30 s without a request.
+const IDLE: Duration = Duration::from_secs(20);
 
 struct Conn {
     reader: BufReader<TcpStream>,
@@ -29,28 +31,21 @@ pub struct Client {
     token: Option<String>,
     conn: Option<Conn>,
     next_id: u64,
+    /// When the last reply came: a connection idle for longer than [`IDLE`] is opened again.
+    last: Instant,
     /// The app predates the sign-in: each request carries the token.
     legacy: bool,
-    /// Whether an app that refuses the handshake may be sent the token itself.
-    allow_legacy: bool,
-}
-
-/// A failed send. `retry` is true when the server cannot have run anything (the connection was
-/// closed before or during the write, or closed without a single byte of reply).
-struct SendError {
-    err: anyhow::Error,
-    retry: bool,
 }
 
 impl Client {
     pub fn new(app: &'static str, addr: impl Into<String>, token: Option<String>) -> Self {
-        Self { app, addr: addr.into(), token, conn: None, next_id: 1, legacy: false, allow_legacy: true }
+        Self { app, addr: addr.into(), token, conn: None, next_id: 1, last: Instant::now(), legacy: false }
     }
 
-    /// Never sends the token itself: for an app that published its connection, which always knows the
-    /// handshake (what refuses it there is another program on a reused port).
-    pub fn handshake_only(mut self) -> Self {
-        self.allow_legacy = false;
+    /// Sends the token itself with every request, as releases before the handshake need. Only on the
+    /// user's word: whatever program listens on the port receives it.
+    pub fn legacy_token(mut self) -> Self {
+        self.legacy = true;
         self
     }
 
@@ -78,8 +73,8 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let mut req = json!({"id": id, "method": method, "params": params});
-        let reused = self.conn.is_some();
-        if !reused {
+        // Never by sending a request twice: a closed connection does not say whether the first ran.
+        if self.conn.is_none() || self.last.elapsed() > IDLE {
             self.sign_in()?;
         }
         if self.legacy
@@ -90,16 +85,8 @@ impl Client {
         let mut line = serde_json::to_string(&req)?;
         line.push('\n');
 
-        // A reused connection may have been closed by the server (FilmCraft closes it after two
-        // minutes without traffic): only then, reconnect and send once more.
-        let reply = match self.send(&line) {
-            Ok(r) => r,
-            Err(SendError { retry: true, .. }) if reused => {
-                self.sign_in()?;
-                self.send(&line).map_err(|e| e.err)?
-            }
-            Err(e) => return Err(e.err),
-        };
+        let reply = self.send(&line)?;
+        self.last = Instant::now();
 
         let v: Value = serde_json::from_str(&reply).with_context(|| format!("{}: unreadable reply `{}`", self.app, reply.trim()))?;
         if v.get("id").and_then(Value::as_u64) != Some(id) {
@@ -117,21 +104,19 @@ impl Client {
         }
     }
 
-    /// Opens a connection and signs in on it: the challenge handshake, else (an older app, which
-    /// refuses it) the token in each request.
+    /// Opens a connection and signs in on it with the challenge handshake.
     fn sign_in(&mut self) -> Result<()> {
         self.conn = Some(self.connect()?);
         let Some(token) = self.token.clone().filter(|_| !self.legacy) else { return Ok(()) };
         let client = auth::nonce()?;
         let challenge = self.exchange("auth.challenge", json!({"clientNonce": client}));
         let Some(r) = challenge.ok().filter(|r| r["ok"] == true) else {
-            if !self.allow_legacy {
-                self.conn = None;
-                bail!("{} on {} refused to sign in: restart the app, or another program took its port", self.app, self.addr);
-            }
-            self.legacy = true;
-            self.conn = Some(self.connect()?);
-            return Ok(());
+            self.conn = None;
+            bail!(
+                "the program on {} does not sign in as a current {} does: another program has the port, or the app is an old release (update it, or for FilmCraft use --legacy-token)",
+                self.addr,
+                self.app
+            );
         };
         let (server, proof) = (r["result"]["serverNonce"].as_str().unwrap_or(""), r["result"]["serverProof"].as_str().unwrap_or(""));
         let answer = auth::check_server(&token, &client, server, proof)
@@ -153,7 +138,7 @@ impl Client {
     /// One sign-in request and its reply, as they are on the wire.
     fn exchange(&mut self, method: &str, params: Value) -> Result<Value> {
         let line = format!("{}\n", json!({"id": 0, "method": method, "params": params}));
-        let reply = self.send(&line).map_err(|e| e.err)?;
+        let reply = self.send(&line)?;
         serde_json::from_str(&reply).with_context(|| format!("{}: unreadable reply", self.app))
     }
 
@@ -162,29 +147,20 @@ impl Client {
         self.call("engine.execute", json!({"command": command, "params": params})).with_context(|| format!("command {command}"))
     }
 
-    fn send(&mut self, line: &str) -> std::result::Result<String, SendError> {
+    fn send(&mut self, line: &str) -> Result<String> {
         if self.conn.is_none() {
-            self.conn = Some(self.connect().map_err(|err| SendError { err, retry: false })?);
+            self.conn = Some(self.connect()?);
         }
         let Some(conn) = self.conn.as_mut() else { unreachable!() };
-        if let Err(e) = conn.writer.write_all(line.as_bytes()).and_then(|()| conn.writer.flush()) {
-            self.conn = None;
-            let retry = matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted);
-            return Err(SendError { err: anyhow!("{}: cannot write: {e}", self.app), retry });
-        }
         let mut reply = String::new();
-        match conn.reader.read_line(&mut reply) {
-            Ok(0) => {
-                self.conn = None;
-                Err(SendError { err: anyhow!("{} closed the connection", self.app), retry: true })
-            }
-            Ok(_) => Ok(reply),
-            Err(e) => {
-                self.conn = None;
-                let retry = matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted);
-                let what = if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) { "timed out".to_string() } else { e.to_string() };
-                Err(SendError { err: anyhow!("{}: cannot read: {what}", self.app), retry })
-            }
-        }
+        let sent = conn.writer.write_all(line.as_bytes()).and_then(|()| conn.writer.flush());
+        let err = match sent.and_then(|()| conn.reader.read_line(&mut reply)) {
+            Ok(0) => anyhow!("{} closed the connection", self.app),
+            Ok(_) => return Ok(reply),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => anyhow!("{}: timed out", self.app),
+            Err(e) => anyhow!("{}: {e}", self.app),
+        };
+        self.conn = None;
+        Err(err)
     }
 }

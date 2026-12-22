@@ -66,7 +66,7 @@ pub fn to_effectcraft(fc: &mut FilmCraft, ec: &mut EffectCraft, links: &mut Link
             fc_sequence: Some(seq.id),
             fc_clip: Some(clip.id),
             fc_start: Some(clip.start),
-            fc_retimed: (speed - 1.0).abs() > 1e-9 || reverse,
+            fc_retimed: (clip.speed - 1.0).abs() > 1e-9 || clip.reverse,
             source: Some(path),
             render: None,
             fc_item: None,
@@ -178,6 +178,11 @@ pub fn to_filmcraft(
     links.upsert(link);
     links.save()?;
     Ok(Delivered { comp_name: info.name, render: rendered, placed })
+}
+
+/// Where EffectCraft may write by default when it lets agents in.
+pub fn agent_render_dir() -> Option<PathBuf> {
+    Some(dirs::document_dir()?.join("ArtCraft").join("Agents").join("EffectCraft").join("craftlink"))
 }
 
 pub fn default_render_dir() -> PathBuf {

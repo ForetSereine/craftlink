@@ -19,8 +19,9 @@ cargo install --path .
 
 Si les agents ont déjà accès aux applis (FilmCraft : Settings › AI Integrations › **Let AI agents use this
 window** ; EffectCraft : **Let AI agents use Craft apps** dans l'ArtCraft Launcher), craftlink les trouve et
-s'authentifie tout seul. Les applis n'ouvrent et n'enregistrent alors que dans leurs dossiers d'agents : les
-clips rangés ailleurs échouent.
+s'authentifie tout seul. EffectCraft n'ouvre et n'enregistre alors que dans son dossier d'agents
+(`Documents/ArtCraft/Agents/EffectCraft` par défaut) : les clips rangés ailleurs échouent, et les rendus vont
+là, sauf si `--out` indique un autre dossier autorisé.
 
 Pour des clips rangés n'importe où, ouvrez plutôt le canal de contrôle. FilmCraft exige un jeton secret partagé par l'environnement (ne le mettez jamais en argument ni dans un fichier commité) :
 
@@ -76,7 +77,14 @@ Le workflow **FilmCraft Nightly with agents (Windows)** (onglet Actions, *Run wo
 le `filmcraft-cli.exe` correspondant et laisse les deux dans l'artefact du run. Cette version n'est pas signée et
 n'est pas une version d'ArtCraft. Copiez un projet avant de l'ouvrir dans une Nightly.
 
-craftlink prend d'abord la version stable, puis la Nightly ; `--channel nightly` impose la Nightly.
+craftlink prend d'abord la version stable, puis `--control`, puis la Nightly. `--channel nightly` n'accepte
+qu'une Nightly ouverte aux agents ; si elle est lancée avec `--control`, donnez son adresse avec `--fc`.
+
+Pour piloter la Nightly depuis un client MCP comme Claude, une fois les agents autorisés (Windows) :
+
+```text
+filmcraft-cli.exe mcp --data-dir "%LOCALAPPDATA%\ArtCraft\Nightly\filmcraft" --when-closed error
+```
 
 ## Utilisation
 
@@ -146,11 +154,15 @@ craftlink lit la connexion que chaque appli publie. Sans elle, ou pour choisir v
 
 ## Limites connues
 
-- Une vitesse constante (de 1 % à 10 000 %) et l'inversion sont reportées dans la compo.
+- Une vitesse constante (de 1,02 % à 10 000 %) et l'inversion sont reportées dans la compo. Un clip inversé à
+  une vitesse rapide non ronde (150 %) peut être décalé d'une image source.
+- Une version de FilmCraft d'avant l'authentification demande `--legacy-token`, qui envoie le jeton lui-même au port.
+- Les versions portables ne sont trouvées qu'avec `FILMCRAFT_DATA_DIR` ou `EFFECTCRAFT_CONFIG_DIR` pointant sur leur dossier de données.
 - Seuls les clips qui lisent un fichier peuvent partir vers EffectCraft (pas les séquences
   imbriquées, titres ni générateurs).
 - Pour `replace`, la séquence d'origine doit être la séquence active dans FilmCraft.
-- Testé contre des faux serveurs qui suivent le protocole documenté, pas encore contre les vraies applis.
+- Testé sous Linux avec FilmCraft Nightly 0.21.1 (modifiée) et EffectCraft 0.27.1, image par image à 25 %,
+  100 %, 150 % et 400 % ; pas encore sous Windows.
 
 ## Tests
 

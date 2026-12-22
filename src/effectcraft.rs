@@ -89,15 +89,23 @@ impl EffectCraft {
     }
 
     /// The layer shows source time `(t - start) * speed` at comp time `t` (backward when reversed), so
-    /// `start` puts the clip's first shown frame on comp frame 0.
+    /// `start` puts the clip's first shown frame on comp frame 0. EffectCraft rounds a given `start` to
+    /// a comp frame, which is `speed` source frames: a fast clip is placed at 100% first, then stretched.
     #[allow(clippy::too_many_arguments)]
     fn add_retimed_layer(&mut self, comp: u64, item: u64, source_in: f64, duration: f64, speed: f64, reverse: bool, fps: f64) -> Result<u64> {
         let r = self.0.exec("layer.addItem", json!({"comp": comp, "item": item, "time": 0.0}))?;
         let layer = r["layer"].as_u64().ok_or_else(|| anyhow!("EffectCraft: layer.addItem returned no id"))?;
-        let percent = if reverse { -100.0 / speed } else { 100.0 / speed };
-        self.0.exec("layer.timeStretch", json!({"comp": comp, "layers": [layer], "percent": percent, "hold": "in"}))?;
-        let start = if reverse { source_in / speed + duration - 1.0 / fps } else { -source_in / speed };
-        self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": start, "in": 0.0, "out": duration}))?;
+        let stretch = json!({"comp": comp, "layers": [layer], "percent": if reverse { -100.0 / speed } else { 100.0 / speed }, "hold": "in"});
+        if speed > 1.0 {
+            let first = if reverse { source_in + duration * speed - 1.0 / fps } else { source_in };
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": -first, "in": 0.0, "out": duration}))?;
+            self.0.exec("layer.timeStretch", stretch)?;
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "in": 0.0, "out": duration}))?;
+        } else {
+            let start = if reverse { source_in / speed + duration - 1.0 / fps } else { -source_in / speed };
+            self.0.exec("layer.timeStretch", stretch)?;
+            self.0.exec("layer.timing", json!({"comp": comp, "layers": [layer], "start": start, "in": 0.0, "out": duration}))?;
+        }
         Ok(layer)
     }
 

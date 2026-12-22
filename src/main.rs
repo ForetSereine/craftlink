@@ -29,6 +29,10 @@ struct Cli {
     /// Which FilmCraft to use.
     #[arg(long, global = true, env = "CRAFTLINK_CHANNEL", value_enum, default_value_t)]
     channel: Channel,
+    /// For a FilmCraft from before the sign-in: sends the token itself with each request, to whatever
+    /// program listens on the port.
+    #[arg(long, global = true)]
+    legacy_token: bool,
     /// File holding the comp ↔ clip links.
     #[arg(long, global = true, env = "CRAFTLINK_LINKS")]
     links: Option<PathBuf>,
@@ -77,17 +81,13 @@ enum Cmd {
     Links,
 }
 
-fn filmcraft(t: &Target) -> FilmCraft {
-    FilmCraft(client("FilmCraft", t))
+fn filmcraft(t: &Target, legacy: bool) -> FilmCraft {
+    let c = Client::new("FilmCraft", t.addr.clone(), t.token.clone());
+    FilmCraft(if legacy { c.legacy_token() } else { c })
 }
 
 fn effectcraft(t: &Target) -> EffectCraft {
-    EffectCraft(client("EffectCraft", t))
-}
-
-fn client(app: &'static str, t: &Target) -> Client {
-    let c = Client::new(app, t.addr.clone(), t.token.clone());
-    if t.published { c.handshake_only() } else { c }
+    EffectCraft(Client::new("EffectCraft", t.addr.clone(), t.token.clone()))
 }
 
 fn main() -> ExitCode {
@@ -103,11 +103,11 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     let links_path = cli.links.clone().unwrap_or_else(Links::default_path);
-    let (fc, ec) = (discover::filmcraft(cli.fc.as_deref(), cli.channel), discover::effectcraft(cli.ec.as_deref()));
+    let (fc, ec) = (discover::filmcraft(cli.fc.as_deref(), cli.channel)?, discover::effectcraft(cli.ec.as_deref()));
     match cli.cmd {
         Cmd::Status => {
             let mut ok = true;
-            match filmcraft(&fc).ping() {
+            match filmcraft(&fc, cli.legacy_token).ping() {
                 Ok(p) => println!("FilmCraft   {}  ✓ project \"{p}\"  [{}]", fc.addr, fc.label),
                 Err(e) => {
                     ok = false;
@@ -131,7 +131,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Cmd::ToEc { clips } => {
             let mut links = Links::load(&links_path)?;
-            let sent = push::to_effectcraft(&mut filmcraft(&fc), &mut effectcraft(&ec), &mut links, &clips)?;
+            let sent = push::to_effectcraft(&mut filmcraft(&fc, cli.legacy_token), &mut effectcraft(&ec), &mut links, &clips)?;
             for s in sent {
                 println!("✓ clip {} \"{}\" → comp {} \"{}\"", s.clip, s.clip_name, s.comp, s.comp_name);
                 for w in s.warnings {
@@ -143,7 +143,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Cmd::ToFc { comp, mode, format, prores_profile, alpha, out, render_timeout } => {
             let mut links = Links::load(&links_path)?;
             let opts = RenderOptions { format, prores_profile, alpha, timeout: Duration::from_secs(render_timeout) };
-            let out = out.unwrap_or_else(push::default_render_dir);
+            let out = out.or_else(|| push::agent_render_dir().filter(|_| ec.published)).unwrap_or_else(push::default_render_dir);
             let mut last = -1i64;
             let progress = |f: f64| {
                 let pct = (f * 100.0).round() as i64;
@@ -153,7 +153,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     let _ = std::io::stderr().flush();
                 }
             };
-            let d = push::to_filmcraft(&mut filmcraft(&fc), &mut effectcraft(&ec), &mut links, comp.as_deref(), mode, &opts, &out, progress)?;
+            let d = push::to_filmcraft(&mut filmcraft(&fc, cli.legacy_token), &mut effectcraft(&ec), &mut links, comp.as_deref(), mode, &opts, &out, progress)?;
             eprintln!();
             println!("✓ \"{}\" rendered: {}", d.comp_name, d.render);
             match d.placed {

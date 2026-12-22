@@ -241,17 +241,36 @@ fn wrong_filmcraft_token() {
     assert!(log.lock().unwrap().is_empty());
 }
 
-/// FilmCraft before the handshake: the token goes with each request, unless its connection was published.
+/// FilmCraft before the handshake: the token goes with each request, only when asked for.
 #[test]
 fn older_filmcraft() {
     let (addr, _) = fake_filmcraft_with(Auth::PerRequest(TOKEN), 1.0, false);
     let client = || Client::new("FilmCraft", addr.clone(), Some(TOKEN.into()));
-    let mut fc = FilmCraft(client());
+    let mut fc = FilmCraft(client().legacy_token());
     assert_eq!(fc.ping().unwrap(), "Short film");
     assert_eq!(fc.ping().unwrap(), "Short film");
     drop(fc); // the mock serves one connection at a time
-    let e = format!("{:#}", FilmCraft(client().handshake_only()).ping().unwrap_err());
-    assert!(e.contains("refused to sign in"), "{e}");
+    let e = format!("{:#}", FilmCraft(client()).ping().unwrap_err());
+    assert!(e.contains("--legacy-token"), "{e}");
+}
+
+/// A fast clip is placed at 100%, where a comp frame is a source frame, then stretched.
+#[test]
+fn a_fast_clip_is_placed_before_it_is_stretched() {
+    let dir = std::env::temp_dir().join(format!("craftlink-fast-{}", std::process::id()));
+    for (reverse, percent, first) in [(false, 25.0, 2.0), (true, -25.0, 2.0 + 4.0 * 4.0 - 1.0 / 25.0)] {
+        let (fc_addr, _) = fake_filmcraft_with(Auth::Handshake(TOKEN), 4.0, reverse);
+        let (ec_addr, ec_log) = fake_effectcraft();
+        let mut fc = FilmCraft(Client::new("FilmCraft", fc_addr, Some(TOKEN.into())));
+        let mut ec = EffectCraft(Client::new("EffectCraft", ec_addr, Some(EC_TOKEN.into())));
+        let mut links = Links::load(&dir.join(format!("links-{reverse}.json"))).unwrap();
+        push::to_effectcraft(&mut fc, &mut ec, &mut links, &[]).unwrap();
+        assert_eq!(calls(&ec_log, "layer.timeStretch")[0]["percent"], json!(percent));
+        let timing = calls(&ec_log, "layer.timing");
+        assert_eq!(timing[0], json!({"comp": 12, "layers": [1], "start": -first, "in": 0.0, "out": 4.0}));
+        assert_eq!(timing[1], json!({"comp": 12, "layers": [1], "in": 0.0, "out": 4.0}));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A clip at 25% reversed: the layer is stretched to 400% backward, and the render goes above the

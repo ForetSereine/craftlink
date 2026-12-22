@@ -19,8 +19,9 @@ cargo install --path .
 
 If agents may already use the apps (FilmCraft: Settings › AI Integrations › **Let AI agents use this
 window**; EffectCraft: the ArtCraft Launcher's **Let AI agents use Craft apps**), craftlink finds them and
-signs in by itself. The apps then only open and save files in their agent folders, so clips stored
-elsewhere fail.
+signs in by itself. EffectCraft then only opens and saves files in its agent folder
+(`Documents/ArtCraft/Agents/EffectCraft` by default): clips stored elsewhere fail, and renders go there
+unless `--out` names another folder it may use.
 
 For clips anywhere, open the control channel instead. FilmCraft requires a secret token shared through the environment (never put it in an argument or a committed file):
 
@@ -76,7 +77,14 @@ The **FilmCraft Nightly with agents (Windows)** workflow (Actions tab, *Run work
 the matching `filmcraft-cli.exe` and leaves both in the run's artifact. The build is unsigned and is not
 an ArtCraft release. Copy a project before opening it in a Nightly.
 
-craftlink takes the stable app first, then the Nightly; `--channel nightly` insists on the Nightly.
+craftlink takes the stable app first, then `--control`, then the Nightly. `--channel nightly` accepts
+only a Nightly that lets agents in; for one started with `--control`, give its address with `--fc`.
+
+To drive the Nightly from an MCP client such as Claude, once agents are let in (Windows):
+
+```text
+filmcraft-cli.exe mcp --data-dir "%LOCALAPPDATA%\ArtCraft\Nightly\filmcraft" --when-closed error
+```
 
 ## Usage
 
@@ -146,10 +154,14 @@ craftlink reads the connection each app publishes. Without one, or to choose you
 
 ## Known limits
 
-- A constant speed (1% to 10,000%) and reverse are carried into the comp.
+- A constant speed (1.02% to 10,000%) and reverse are carried into the comp. A reversed clip at an
+  uneven fast speed (150%) can be one source frame off.
+- A FilmCraft from before the sign-in needs `--legacy-token`, which sends the token itself to the port.
+- Portable installs are found only with `FILMCRAFT_DATA_DIR` or `EFFECTCRAFT_CONFIG_DIR` set to their data folder.
 - Only clips that play a file can go to EffectCraft (not nested sequences, titles or generators).
 - For `replace`, the original sequence must be the active sequence in FilmCraft.
-- Tested against mock servers that follow the documented protocol, not yet against the real apps.
+- Tested on Linux with FilmCraft Nightly 0.21.1 (patched) and EffectCraft 0.27.1, frame by frame at 25%, 100%,
+  150% and 400%; not yet on Windows.
 
 ## Tests
 

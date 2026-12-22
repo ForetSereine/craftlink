@@ -1,7 +1,8 @@
 //! Where each app listens and which token it takes, without the user copying either.
 //!
 //! Tried in order: an address given by hand, the app's own `agent-connection.json` (its Settings ▸
-//! AI page), then the usual `--control` port. FilmCraft Nightly keeps its file in its own profile.
+//! AI page), then the usual `--control` port. FilmCraft Nightly keeps its file in its own profile and
+//! comes last.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use crate::auth::is_hex256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Channel {
-    /// Whichever is open: stable first, then Nightly.
+    /// Whichever is open: stable, then `--control`, then Nightly.
     #[default]
     Auto,
     Stable,
@@ -59,7 +60,9 @@ pub fn published(dir: &Path) -> Option<Target> {
     let file = if c.token_file.is_absolute() { c.token_file } else { dir.join(c.token_file) };
     let token = read_token(&file)?;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], c.port));
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500)).ok()?;
+    if !listening(&addr.to_string()) {
+        return None;
+    }
     Some(Target { addr: addr.to_string(), token: Some(token), published: true, label: c.app })
 }
 
@@ -78,26 +81,37 @@ pub fn effectcraft_dir() -> Option<PathBuf> {
     env("EFFECTCRAFT_CONFIG_DIR").map(PathBuf::from).or_else(|| Some(if cfg!(any(windows, target_os = "macos")) { dirs::config_dir()?.join("EffectCraft") } else { dirs::config_dir()?.join("effectcraft") }))
 }
 
-pub fn filmcraft(addr: Option<&str>, channel: Channel) -> Target {
+pub fn filmcraft(addr: Option<&str>, channel: Channel) -> anyhow::Result<Target> {
     let token = env("FILMCRAFT_CONTROL_TOKEN").or_else(|| read_token(Path::new(&env("FILMCRAFT_CONTROL_TOKEN_FILE")?)));
-    if let Some(a) = addr {
-        return Target { addr: a.into(), token, published: false, label: "given address".into() };
-    }
     let stable = || published(&filmcraft_dir()?);
     let nightly = || published(&nightly_dir()?);
-    let found = match channel {
-        Channel::Auto => stable().or_else(nightly),
-        Channel::Stable => stable(),
-        Channel::Nightly => nightly(),
-    };
-    found.unwrap_or_else(|| Target { addr: port_addr("FILMCRAFT_CONTROL_PORT", 9876), token, published: false, label: "--control".into() })
+    if let Some(a) = addr {
+        // An agent port given by hand takes the token its app published.
+        let known = stable().into_iter().chain(nightly()).find(|t| t.addr == a);
+        return Ok(known.unwrap_or_else(|| Target { addr: a.into(), token, published: false, label: "given address".into() }));
+    }
+    let control = Target { addr: port_addr("FILMCRAFT_CONTROL_PORT", 9876), token, published: false, label: "--control".into() };
+    Ok(match channel {
+        Channel::Stable => stable().unwrap_or(control),
+        // Never the usual port: stable may be the one listening there.
+        Channel::Nightly => nightly().ok_or_else(|| {
+            anyhow::anyhow!("no FilmCraft Nightly lets agents in: turn on its Settings › AI Integrations › Let AI agents use this window, or give the port of its --control with --fc 127.0.0.1:<port>")
+        })?,
+        Channel::Auto => match stable() {
+            Some(t) => t,
+            None if control.token.is_some() && listening(&control.addr) => control,
+            None => nightly().unwrap_or(control),
+        },
+    })
+}
+
+fn listening(addr: &str) -> bool {
+    addr.parse().is_ok_and(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok())
 }
 
 pub fn effectcraft(addr: Option<&str>) -> Target {
     let dir = effectcraft_dir();
-    if addr.is_none()
-        && let Some(t) = dir.as_deref().and_then(published)
-    {
+    if let Some(t) = dir.as_deref().and_then(published).filter(|t| addr.is_none_or(|a| a == t.addr)) {
         return t;
     }
     let addr = addr.map_or_else(|| port_addr("EFFECTCRAFT_CONTROL_PORT", 9877), str::to_string);
