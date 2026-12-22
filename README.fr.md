@@ -162,7 +162,8 @@ craftlink lit la connexion que chaque appli publie. Sans elle, ou pour choisir v
   imbriquées, titres ni générateurs).
 - Pour `replace`, la séquence d'origine doit être la séquence active dans FilmCraft.
 - Testé sous Linux avec FilmCraft Nightly 0.21.1 (modifiée) et EffectCraft 0.27.1, image par image à 25 %,
-  100 %, 150 % et 400 % ; pas encore sous Windows.
+  100 %, 150 % et 400 % ; aller-retour à 25 % fait aussi sous Windows avec EffectCraft 0.27.0.
+- Les effets, la position et l'échelle du clip restent dans FilmCraft : ils ne sont pas reportés dans la compo.
 
 ## Tests
 

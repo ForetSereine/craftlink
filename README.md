@@ -161,7 +161,8 @@ craftlink reads the connection each app publishes. Without one, or to choose you
 - Only clips that play a file can go to EffectCraft (not nested sequences, titles or generators).
 - For `replace`, the original sequence must be the active sequence in FilmCraft.
 - Tested on Linux with FilmCraft Nightly 0.21.1 (patched) and EffectCraft 0.27.1, frame by frame at 25%, 100%,
-  150% and 400%; not yet on Windows.
+  150% and 400%; round trip at 25% also run on Windows with EffectCraft 0.27.0.
+- The clip's own effects, position and scale stay in FilmCraft: they are not carried into the comp.
 
 ## Tests
 
