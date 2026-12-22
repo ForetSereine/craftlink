@@ -419,6 +419,37 @@ local function append(p, t, m, first, frames, src_fps, fps, track, at, kind)
   return it
 end
 
+local function duration(it) return tonumber(try(it, "GetDuration")) or 0 end
+
+--- Makes a clip last `frames` whatever it lasted, by its speed, then gives it its real speed.
+--- Rippling cuts and moves what lies on the other tracks: they are locked meanwhile.
+local function stretch_to(t, it, kind, track, frames, speed)
+  local locked = {}
+  for _, k in ipairs({ "video", "audio" }) do
+    for i = 1, tonumber(try(t, "GetTrackCount", k)) or 0 do
+      if not (k == kind and i == track) and not try(t, "GetIsTrackLocked", k, i) and try(t, "SetTrackLock", k, i, true) then locked[#locked + 1] = { k, i } end
+    end
+  end
+  local percent, sign, ok = 100, speed < 0 and -1 or 1, true
+  for _ = 1, 4 do
+    local now = duration(it)
+    if not ok or now == frames or now < 1 then break end
+    percent = percent * now / frames
+    ok = try(it, "SetSpeed", { Percentage = sign * percent, RippleTimeline = true })
+  end
+  ok = ok and try(it, "SetSpeed", { Percentage = speed * 100 })
+  for _, l in ipairs(locked) do try(t, "SetTrackLock", l[1], l[2], false) end
+  return ok
+end
+
+--- Whether a clip cannot just be placed at 100% then slowed: near the end of its file there is not
+--- that much left, and a reversed clip would start from the wrong end.
+local function needs_stretch(c, m, fps)
+  local speed, src_fps, total = c.speed or 1, exact(pool_prop(m, "FPS")) or fps, tonumber(pool_prop(m, "Frames"))
+  if speed == 1 or speed == -1 then return false end
+  return speed < 0 or speed < 1 and total ~= nil and total > 1 and ((c["in"] or 0) + c.duration) * src_fps > total
+end
+
 --- Places one clip. `c.speed` (negative: reversed) comes after placing, as Resolve wants it.
 local function place(p, t, fps, zero, c, bin, media)
   local kind = c.audio and "audio" or "video"
@@ -453,13 +484,15 @@ local function place(p, t, fps, zero, c, bin, media)
       end
     end
   end
-  -- At 100% first, at its final length. A slowed clip near the end of its file has not that much
-  -- left: it takes what it will play, and the speed change stretches it.
-  local stretch = speed < 1 and total and total > 1 and first + frames * src_fps / fps > total
-  local it = append(p, t, m, first, stretch and math.max(1, frames * speed) or frames, src_fps, fps, track, zero + at, kind)
+  local stretch = c.duration and needs_stretch(c, m, fps)
+  local it = append(p, t, m, first, stretch and math.max(1, math.ceil(frames * speed - 0.001)) or frames, src_fps, fps, track, zero + at, kind)
   if not it then fail("Resolve refused to place the clip") end
   local refused = arr()
-  if (c.speed or 1) ~= 1 and not try(it, "SetSpeed", { Percentage = c.speed * 100, RippleTimeline = stretch or nil }) then refused[1] = "speed" end
+  if (c.speed or 1) ~= 1 then
+    local ok
+    if stretch then ok = stretch_to(t, it, kind, track, frames, c.speed) else ok = try(it, "SetSpeed", { Percentage = c.speed * 100 }) end
+    if not ok then refused[1] = "speed" end
+  end
   local d = describe(t, it, track, kind, fps)
   if d.start_frame ~= at or d.frames ~= frames then
     d.warning = string.format("asked for frame %d, %d frames long", at, frames)
@@ -478,8 +511,8 @@ function ops.place(q)
   return { clips = out }
 end
 
---- A whole timeline at once, under a name not taken yet. Clips come sorted by start: a stretched
---- one ripples, and nothing may lie after it.
+--- A whole timeline at once, under a name not taken yet. Clips come sorted by start; those to
+--- stretch go first, while nothing lies after them.
 function ops.build(q)
   local p, taken = project(), {}
   for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do taken[try(try(p, "GetTimelineByIndex", i), "GetName") or ""] = true end
@@ -489,9 +522,15 @@ function ops.build(q)
   ops.new_timeline({ name = name, width = q.width, height = q.height, fps = q.fps })
   local t = timeline(p)
   local fps, zero, problems, media, linked = tl_fps(t, p), tonumber(try(t, "GetStartFrame")) or 0, arr(), {}, {}
+  local first, rest = {}, {}
   for i, c in ipairs(q.clips) do
+    local ok, m = pcall(function() media[c.path] = media[c.path] or media_for(p, c.path); return media[c.path] end)
+    if ok then table.insert(needs_stretch(c, m, fps) and first or rest, i) else problems[#problems + 1] = { clip = i, error = type(m) == "table" and m.msg or tostring(m) } end
+  end
+  for _, i in ipairs(rest) do first[#first + 1] = i end
+  for _, i in ipairs(first) do
+    local c = q.clips[i]
     local ok, d, it, refused = pcall(function()
-      media[c.path] = media[c.path] or media_for(p, c.path)
       return place(p, t, fps, zero, c, nil, media[c.path])
     end)
     if ok then

@@ -34,7 +34,12 @@ function Item:SetProperties(p) for k, v in pairs(p) do if k == "Nope" or k == "A
 if SPEED_API then
   function Item:GetSpeed() return { Percentage = self.speed or 100 } end
   function Item:SetSpeed(o)
-    if o.RippleTimeline then self.dur = math.floor(self.dur * (self.speed or 100) / math.abs(o.Percentage) + 0.5) end
+    if o.RippleTimeline then
+      for k, l in pairs(T.v) do
+        for _, i in ipairs(l) do if i ~= self and not (T.locks or {})["video" .. k] and i:GetEnd() > self:GetEnd() then i.dur = 1 end end
+      end
+      self.dur = math.floor(self.dur * math.abs(self.speed or 100) / math.abs(o.Percentage) + 0.5)
+    end
     self.speed = o.Percentage
     return true
   end
@@ -52,7 +57,7 @@ function Pool:ImportMedia(paths)
   return { m }
 end
 
-local T = tl({ id = "tl-1", name = "Montage", v = { {}, {} }, a = { {} }, marks = {}, tc = nil })
+T = tl({ id = "tl-1", name = "Montage", v = { {}, {} }, a = { {} }, marks = {}, tc = nil })
 function Pool:AppendToTimeline(l)
   local c = l[1]
   local n = c.endFrame - c.startFrame + (INCLUSIVE and 1 or 0)
@@ -69,6 +74,7 @@ function Pool:CreateEmptyTimeline(name)
   LIST[#LIST + 1] = tl({ id = newid(), name = name, v = { {} }, a = { {} }, marks = {} })
   return LIST[#LIST]
 end
+function Timeline:SetTrackLock(k, i, on) self.locks = self.locks or {}; self.locks[k .. i] = on; return true end
 function Timeline:SetClipsLinked(items) LOG[#LOG + 1] = "link " .. #items; return true end
 function Timeline:SetTrackEnable(k, i, on) LOG[#LOG + 1] = "track " .. k .. i .. tostring(on); return true end
 

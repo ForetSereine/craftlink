@@ -181,13 +181,14 @@ fn filmcraft_sequence_becomes_a_timeline() {
         (clip(1, 10, "a", [0.0, 2.0, 1.0], 1.0, json!({"link": 9})), [1920, 1080], false, json!([])),
         (clip(2, 11, "rife short", [2.0, 1.0, 0.25], 0.25, json!({"effects": [{"effect": "gaussian_blur", "enabled": true}]})), [1280, 720], true, json!([])),
         (clip(3, 10, "back", [4.0, 1.0, 3.0], 1.0, json!({"reverse": true})), [1920, 1080], false, json!([])),
+        (clip(8, 10, "slow back", [5.0, 0.5, 3.0], 0.3, json!({"reverse": true})), [1920, 1080], false, json!([])),
         (clip(4, 14, "lost", [30.0, 1.0, 0.0], 1.0, json!({})), [1920, 1080], false, json!([])),
     ];
     // A quarter turn around the top left corner of a 576 x 576 picture, at 200%.
     let motion = json!([{"effect": "motion", "enabled": true, "params": {"position": {"keyframes": [], "value": {"Vec2": {"x": 960.0, "y": 540.0}}}, "anchor": {"keyframes": [], "value": {"Vec2": {"x": 0.0, "y": 0.0}}},
         "scale": {"keyframes": [{"time": 0, "value": {"Float": 200.0}}, {"time": 9, "value": {"Float": 300.0}}], "value": {"Float": 100.0}}, "rotation": {"keyframes": [], "value": {"Float": 90.0}}, "uniform_scale": {"keyframes": [], "value": {"Bool": true}}}},
         {"effect": "opacity", "enabled": true, "params": {"opacity": {"keyframes": [], "value": {"Float": 40.0}}, "blend": {"keyframes": [], "value": {"Choice": 8}}}}]);
-    let v2 = [(clip(5, 12, "Titre", [0.0, 1.0, 0.0], 1.0, json!({})), [1920, 1080], false, json!([])), (clip(6, 10, "turned", [6.0, 1.0, 0.0], 1.0, json!({})), [576, 576], false, motion)];
+    let v2 = [(clip(5, 12, "Titre", [0.0, 1.0, 0.0], 1.0, json!({})), [1920, 1080], false, json!([])), (clip(6, 10, "turned", [1.5, 7.0, 0.0], 1.0, json!({})), [576, 576], false, motion)];
     let a1 = [(clip(7, 10, "a", [0.0, 2.0, 1.0], 1.0, json!({"link": 9, "gainDb": -3.0})), [0, 0], false, json!([{"effect": "volume", "enabled": true, "params": {"level": {"keyframes": [], "value": {"Float": -3.0}}}}, {"effect": "panner", "enabled": true, "params": {"balance": {"keyframes": [], "value": {"Float": 20.0}}}}]))];
     let items = |l: &[(Value, [i32; 2], bool, Value)]| l.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
     let seq = json!({"id": 3, "name": "Montage", "settings": {"width": 1920, "height": 1080, "frame_rate": {"num": 60, "den": 1}},
@@ -212,8 +213,8 @@ fn filmcraft_sequence_becomes_a_timeline() {
     // The project already has a "Montage".
     assert_eq!((s.sequence.as_str(), s.timeline.as_str()), ("Montage", "Montage 2"));
     // The short clip had 0.25 s left in its file, stretched to the 1 s it lasts.
-    assert_eq!((&s.video, &s.audio), (&Count { same: 4, of: 6 }, &Count { same: 1, of: 1 }), "{s:?}");
-    for want in ["gaussian_blur", "\"turned\" (V2, 6.00 s): blend mode, animated motion scale", "1 transition(s)"] {
+    assert_eq!((&s.video, &s.audio), (&Count { same: 5, of: 7 }, &Count { same: 1, of: 1 }), "{s:?}");
+    for want in ["gaussian_blur", "\"turned\" (V2, 1.50 s): blend mode, animated motion scale", "1 transition(s)"] {
         assert!(s.left_behind.iter().any(|l| l.contains(want)), "{want}: {:?}", s.left_behind);
     }
     for want in ["\"lost\" (V1, 30.00 s): Resolve did not import", "\"lost\" (V1, 30.00 s) is missing", "\"Titre\" (V2, 0.00 s) does not come from a file", "\"a\" (A1, 0.00 s): Resolve refused AudioPan"] {
