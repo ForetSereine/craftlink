@@ -388,19 +388,6 @@ function ops.new_timeline(q)
   return { name = q.name, fps = tl_fps(t, p), width = tonumber(setting(t, "timelineResolutionWidth")), height = tonumber(setting(t, "timelineResolutionHeight")) }
 end
 
---- A new timeline from an FCPXML (or XML, OTIO, EDL…) file, under a name not taken yet.
-function ops.import_timeline(q)
-  local p, taken = project(), {}
-  for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do taken[try(try(p, "GetTimelineByIndex", i), "GetName") or ""] = true end
-  local name, n = q.name, 1
-  while taken[name] do n = n + 1; name = q.name .. " " .. n end
-  if q.bin then open_bin(p, q.bin) end
-  local t = try(p:GetMediaPool(), "ImportTimelineFromFile", q.path, { timelineName = name, importSourceClips = true })
-  if not t then fail("Resolve did not import " .. q.path) end
-  try(p, "SetCurrentTimeline", t)
-  return { name = try(t, "GetName"), id = try(t, "GetUniqueId") }
-end
-
 function ops.open_timeline(q)
   local p = project()
   for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do
@@ -432,52 +419,98 @@ local function append(p, t, m, first, frames, src_fps, fps, track, at, kind)
   return it
 end
 
+--- Places one clip. `c.speed` (negative: reversed) comes after placing, as Resolve wants it.
+local function place(p, t, fps, zero, c, bin, media)
+  local kind = c.audio and "audio" or "video"
+  local m = media or c.media_id and (find_media(p, c.media_id) or fail("media " .. c.media_id .. " is not in the media pool")) or media_for(p, c.path, bin)
+  local src_fps = exact(pool_prop(m, "FPS")) or fps
+  if kind == "audio" and (tostring(pool_prop(m, "Type")):lower():find("^audio") ~= nil) then src_fps = fps end
+  local speed = math.abs(c.speed or 1)
+  local first = round((c["in"] or 0) * src_fps)
+  local total = tonumber(pool_prop(m, "Frames"))
+  local frames
+  if c.duration then frames = round(((c.at or 0) + c.duration) * fps) - round((c.at or 0) * fps)
+  elseif total and total > first then frames = math.floor((total - first) * fps / src_fps + 0.001)
+  else fail("give a duration for " .. tostring(c.path or c.media_id)) end
+  if frames < 1 then fail("a clip needs at least one frame") end
+  if total and total > 1 and first + frames * speed * src_fps / fps > total + math.max(1, src_fps / fps) then
+    fail(string.format("the source is too short: %.2f s asked from %.2f s, %.2f s in the file", frames * speed / fps, first / src_fps, total / src_fps))
+  end
+  local at = c.at and round(c.at * fps) or playhead(t, fps) or 0
+  local count = tonumber(try(t, "GetTrackCount", kind)) or 0
+  local track = c.track or 1
+  if c.track == "new" then track = count + 1 end
+  while count < track do
+    if not try(t, "AddTrack", kind, kind == "audio" and "stereo" or nil) then fail("could not add a track") end
+    count = count + 1
+  end
+  if not media then
+    if try(t, "GetIsTrackLocked", kind, track) then fail(kind .. " track " .. track .. " is locked") end
+    for _, o in ipairs(try(t, "GetItemListInTrack", kind, track) or {}) do
+      local s, e = tonumber(try(o, "GetStart")) - zero, tonumber(try(o, "GetEnd")) - zero
+      if s < at + frames and e > at then
+        fail(string.format("%s track %d already holds \"%s\" from %.2f to %.2f s", kind, track, tostring(try(o, "GetName")), s / fps, e / fps))
+      end
+    end
+  end
+  -- At 100% first, at its final length. A slowed clip near the end of its file has not that much
+  -- left: it takes what it will play, and the speed change stretches it.
+  local stretch = speed < 1 and total and total > 1 and first + frames * src_fps / fps > total
+  local it = append(p, t, m, first, stretch and math.max(1, frames * speed) or frames, src_fps, fps, track, zero + at, kind)
+  if not it then fail("Resolve refused to place the clip") end
+  local refused = arr()
+  if (c.speed or 1) ~= 1 and not try(it, "SetSpeed", { Percentage = c.speed * 100, RippleTimeline = stretch or nil }) then refused[1] = "speed" end
+  local d = describe(t, it, track, kind, fps)
+  if d.start_frame ~= at or d.frames ~= frames then
+    d.warning = string.format("asked for frame %d, %d frames long", at, frames)
+  end
+  return d, it, refused
+end
+
 function ops.place(q)
   local p = project()
   local t = timeline(p)
   local fps, zero, out = tl_fps(t, p), tonumber(try(t, "GetStartFrame")) or 0, arr()
   for i, c in ipairs(q.clips) do
-    local ok, r = pcall(function()
-      local kind = c.audio and "audio" or "video"
-      local m = c.media_id and (find_media(p, c.media_id) or fail("media " .. c.media_id .. " is not in the media pool")) or media_for(p, c.path, q.bin)
-      local src_fps = exact(pool_prop(m, "FPS")) or fps
-      if kind == "audio" and (tostring(pool_prop(m, "Type")):lower():find("^audio") ~= nil) then src_fps = fps end
-      local first = round((c["in"] or 0) * src_fps)
-      local total = tonumber(pool_prop(m, "Frames"))
-      local frames
-      if c.duration then frames = round(((c.at or 0) + c.duration) * fps) - round((c.at or 0) * fps)
-      elseif total and total > first then frames = math.floor((total - first) * fps / src_fps + 0.001)
-      else fail("give a duration for " .. tostring(c.path or c.media_id)) end
-      if frames < 1 then fail("a clip needs at least one frame") end
-      if total and total > 1 and first + frames * src_fps / fps > total + 1 then
-        fail(string.format("the source is too short: %.2f s asked from %.2f s, %.2f s in the file", frames / fps, first / src_fps, total / src_fps))
-      end
-      local at = c.at and round(c.at * fps) or playhead(t, fps) or 0
-      local count = tonumber(try(t, "GetTrackCount", kind)) or 0
-      local track = c.track or 1
-      if c.track == "new" then track = count + 1 end
-      while count < track do
-        if not try(t, "AddTrack", kind, kind == "audio" and "stereo" or nil) then fail("could not add a track") end
-        count = count + 1
-      end
-      if try(t, "GetIsTrackLocked", kind, track) then fail(kind .. " track " .. track .. " is locked") end
-      for _, o in ipairs(try(t, "GetItemListInTrack", kind, track) or {}) do
-        local s, e = tonumber(try(o, "GetStart")) - zero, tonumber(try(o, "GetEnd")) - zero
-        if s < at + frames and e > at then
-          fail(string.format("%s track %d already holds \"%s\" from %.2f to %.2f s", kind, track, tostring(try(o, "GetName")), s / fps, e / fps))
-        end
-      end
-      local it = append(p, t, m, first, frames, src_fps, fps, track, zero + at, kind)
-      if not it then fail("Resolve refused to place the clip") end
-      local d = describe(t, it, track, kind, fps)
-      if d.start_frame ~= at or d.frames ~= frames then
-        d.warning = string.format("asked for frame %d, %d frames long", at, frames)
-      end
-      return d
-    end)
+    local ok, r = pcall(place, p, t, fps, zero, c, q.bin)
     out[i] = ok and r or { error = type(r) == "table" and r.msg or tostring(r), path = c.path }
   end
   return { clips = out }
+end
+
+--- A whole timeline at once, under a name not taken yet. Clips come sorted by start: a stretched
+--- one ripples, and nothing may lie after it.
+function ops.build(q)
+  local p, taken = project(), {}
+  for i = 1, tonumber(try(p, "GetTimelineCount")) or 0 do taken[try(try(p, "GetTimelineByIndex", i), "GetName") or ""] = true end
+  local name, n = q.name, 1
+  while taken[name] do n = n + 1; name = q.name .. " " .. n end
+  if q.bin then open_bin(p, q.bin) end
+  ops.new_timeline({ name = name, width = q.width, height = q.height, fps = q.fps })
+  local t = timeline(p)
+  local fps, zero, problems, media, linked = tl_fps(t, p), tonumber(try(t, "GetStartFrame")) or 0, arr(), {}, {}
+  for i, c in ipairs(q.clips) do
+    local ok, d, it, refused = pcall(function()
+      media[c.path] = media[c.path] or media_for(p, c.path)
+      return place(p, t, fps, zero, c, nil, media[c.path])
+    end)
+    if ok then
+      for k, v in pairs(c.properties or {}) do
+        if not try(it, "SetProperties", { [k] = v }) then refused[#refused + 1] = k end
+      end
+      if c.enabled == false and not try(it, "SetClipEnabled", false) then refused[#refused + 1] = "disabled" end
+      if #refused > 0 then problems[#problems + 1] = { clip = i, refused = refused } end
+      if c.link then
+        linked[c.link] = linked[c.link] or {}
+        table.insert(linked[c.link], it)
+      end
+    else
+      problems[#problems + 1] = { clip = i, error = type(d) == "table" and d.msg or tostring(d) }
+    end
+  end
+  for _, items in pairs(linked) do if #items > 1 then try(t, "SetClipsLinked", items, true) end end
+  for _, x in ipairs(q.off or {}) do try(t, "SetTrackEnable", x.kind, x.track, false) end
+  return { name = name, problems = problems }
 end
 
 function ops.edit(q)

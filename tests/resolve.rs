@@ -166,46 +166,69 @@ fn round_trip_with_effectcraft() {
     f.stop();
 }
 
-/// The sequence arrives as a new timeline, and what Resolve got wrong is told, not passed over.
+/// The sequence arrives as a new timeline, and what does not go through is told, not passed over.
 #[test]
 fn filmcraft_sequence_becomes_a_timeline() {
     let f = Fake::start("fromfc", AT_60);
-    let clip = |id: u64, item: u64, name: &str, start: f64, dur: f64, from: f64, speed: f64| json!({"clip": id, "item": item, "name": name, "start": (start * TPS as f64) as i64,
-        "duration": (dur * TPS as f64) as i64, "sourceIn": (from * TPS as f64) as i64, "speed": speed, "reverse": false});
+    let t = |s: f64| (s * TPS as f64) as i64;
+    let clip = |id: u64, item: u64, name: &str, at: [f64; 3], speed: f64, more: Value| {
+        let mut c = json!({"clip": id, "item": item, "name": name, "start": t(at[0]), "duration": t(at[1]), "sourceIn": t(at[2]), "speed": speed, "reverse": false, "enabled": true, "gainDb": 0.0, "effects": []});
+        c.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        c
+    };
+    // (clip, size, scale to frame, effect values): the same clips for sequence.inspect and for the OTIO.
+    let v1 = [
+        (clip(1, 10, "a", [0.0, 2.0, 1.0], 1.0, json!({"link": 9})), [1920, 1080], false, json!([])),
+        (clip(2, 11, "rife short", [2.0, 1.0, 0.25], 0.25, json!({"effects": [{"effect": "gaussian_blur", "enabled": true}]})), [1280, 720], true, json!([])),
+        (clip(3, 10, "back", [4.0, 1.0, 3.0], 1.0, json!({"reverse": true})), [1920, 1080], false, json!([])),
+        (clip(4, 14, "lost", [30.0, 1.0, 0.0], 1.0, json!({})), [1920, 1080], false, json!([])),
+    ];
+    // A quarter turn around the top left corner of a 576 x 576 picture, at 200%.
+    let motion = json!([{"effect": "motion", "enabled": true, "params": {"position": {"keyframes": [], "value": {"Vec2": {"x": 960.0, "y": 540.0}}}, "anchor": {"keyframes": [], "value": {"Vec2": {"x": 0.0, "y": 0.0}}},
+        "scale": {"keyframes": [{"time": 0, "value": {"Float": 200.0}}, {"time": 9, "value": {"Float": 300.0}}], "value": {"Float": 100.0}}, "rotation": {"keyframes": [], "value": {"Float": 90.0}}, "uniform_scale": {"keyframes": [], "value": {"Bool": true}}}},
+        {"effect": "opacity", "enabled": true, "params": {"opacity": {"keyframes": [], "value": {"Float": 40.0}}, "blend": {"keyframes": [], "value": {"Choice": 8}}}}]);
+    let v2 = [(clip(5, 12, "Titre", [0.0, 1.0, 0.0], 1.0, json!({})), [1920, 1080], false, json!([])), (clip(6, 10, "turned", [6.0, 1.0, 0.0], 1.0, json!({})), [576, 576], false, motion)];
+    let a1 = [(clip(7, 10, "a", [0.0, 2.0, 1.0], 1.0, json!({"link": 9, "gainDb": -3.0})), [0, 0], false, json!([{"effect": "volume", "enabled": true, "params": {"level": {"keyframes": [], "value": {"Float": -3.0}}}}, {"effect": "panner", "enabled": true, "params": {"balance": {"keyframes": [], "value": {"Float": 20.0}}}}]))];
+    let items = |l: &[(Value, [i32; 2], bool, Value)]| l.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
     let seq = json!({"id": 3, "name": "Montage", "settings": {"width": 1920, "height": 1080, "frame_rate": {"num": 60, "den": 1}},
-        "video": [
-            {"name": "V1", "items": [clip(1, 10, "a", 0.0, 2.0, 1.0, 1.0), clip(2, 11, "rife", 2.0, 2.0, 1.0, 0.25), clip(3, 10, "late", 4.0, 1.0, 0.0, 1.0), clip(4, 10, "gone", 30.0, 1.0, 0.0, 1.0)]},
-            {"name": "V2", "items": [clip(5, 12, "Titre", 0.0, 1.0, 0.0, 1.0), clip(6, 11, "slow", 6.0, 1.0, 0.0, 0.5)]}],
-        "audio": [{"name": "A1", "items": [clip(7, 13, "song", 0.0, 5.0, 0.0, 1.0)]}],
+        "video": [{"name": "V1", "items": items(&v1), "transitions": [{}]}, {"name": "V2", "items": items(&v2), "enabled": false}], "audio": [{"name": "A1", "items": items(&a1)}],
         "markers": [{"start": TPS, "duration": 0, "name": "drop", "comment": "", "color": "Rose"}]});
-    let (addr, log) = serve(Auth::Handshake(TOKEN), move |cmd, p| match cmd {
+    let track = |kind: &str, l: &[(Value, [i32; 2], bool, Value)]| {
+        let mut c = vec![json!({"OTIO_SCHEMA": "Gap.1", "metadata": {}})];
+        c.extend(l.iter().map(|(c, [w, h], fit, fx)| json!({"OTIO_SCHEMA": "Clip.2", "name": c["name"], "active_media_reference_key": "DEFAULT_MEDIA",
+            "media_references": {"DEFAULT_MEDIA": {"metadata": {"filmcraft": {"info": {"video": {"width": w, "height": h}}}}}}, "metadata": {"filmcraft": {"source_in_ticks": c["sourceIn"], "scale_to_frame": fit, "effects": fx}}})));
+        json!({"kind": kind, "children": c})
+    };
+    let otio = json!({"tracks": {"children": [track("Video", &v1), track("Video", &v2), track("Audio", &a1)]}}).to_string();
+    let (addr, _) = serve(Auth::Handshake(TOKEN), move |cmd, p| match cmd {
         "sequence.inspect" => Ok(seq.clone()),
-        "media.status" => Ok(json!([{"path": match p["item"].as_u64() { Some(10) => json!("/media/a.mp4"), Some(11) => json!("/media/rife.mp4"), Some(13) => json!("/media/song.wav"), _ => Value::Null }}])),
-        "file.exportFcpxml" => {
-            std::fs::write(p["path"].as_str().unwrap(), "video|1|/media/a.mp4|0|120|60|179|100\nvideo|1|/media/rife.mp4|120|120|240|360|25\nvideo|1|/media/a.mp4|242|60|0|59|100\n\
-                video|2|/media/rife.mp4|360|60|0|240|100\naudio|1|/media/song.wav|0|300|0|299|100\n").unwrap();
-            Ok(json!({"path": p["path"], "report": ["a title is not supported in FCPXML"]}))
-        }
+        "media.status" => Ok(json!([{"path": match p["item"].as_u64() { Some(10) => json!("/media/a.mp4"), Some(11) => json!("/media/short rife.mp4"), Some(14) => json!("/media/missing.mp4"), _ => Value::Null }}])),
+        "file.exportOtio" => std::fs::write(p["path"].as_str().unwrap(), &otio).map(|_| json!({"report": []})).map_err(|e| e.to_string()),
         other => Err(format!("unknown command {other}")),
     });
     let mut fc = FilmCraft(Client::new("FilmCraft", addr, Some(TOKEN.into())));
-    let out = f.dir.join("fcpxml");
+    let out = f.dir.join("otio");
     let s = timeline_push::to_resolve(&mut fc, &f.rs, None, &out).unwrap();
     // The project already has a "Montage".
     assert_eq!((s.sequence.as_str(), s.timeline.as_str()), ("Montage", "Montage 2"));
-    assert_eq!((&s.video, &s.audio), (&Count { same: 2, of: 6 }, &Count { same: 1, of: 1 }), "{s:?}");
-    assert_eq!(s.not_written, ["a title is not supported in FCPXML"]);
-    for (i, want) in ["\"late\" (V1, 4.00 s) starts 2 frames off", "\"gone\" (V1, 30.00 s) is missing", "\"Titre\" (V2, 0.00 s) does not come from a file", "plays at 100% instead of 50%"].iter().enumerate() {
-        assert!(s.differences[i].contains(want), "{:?}", s.differences);
+    // The short clip had 0.25 s left in its file, stretched to the 1 s it lasts.
+    assert_eq!((&s.video, &s.audio), (&Count { same: 4, of: 6 }, &Count { same: 1, of: 1 }), "{s:?}");
+    for want in ["gaussian_blur", "\"turned\" (V2, 6.00 s): blend mode, animated motion scale", "1 transition(s)"] {
+        assert!(s.left_behind.iter().any(|l| l.contains(want)), "{want}: {:?}", s.left_behind);
     }
-    assert_eq!(s.differences.len(), 4);
+    for want in ["\"lost\" (V1, 30.00 s): Resolve did not import", "\"lost\" (V1, 30.00 s) is missing", "\"Titre\" (V2, 0.00 s) does not come from a file", "\"a\" (A1, 0.00 s): Resolve refused AudioPan"] {
+        assert!(s.differences.iter().any(|l| l.contains(want)), "{want}: {:?}", s.differences);
+    }
+    let log = f.rs.call("lua", json!({"code": "return table.concat(resolve.LOG, ' ')"})).unwrap()["result"].as_str().unwrap().to_string();
+    // Its middle lands 576 px left of and below the anchor; Pan and Tilt count in frames of the clip.
+    for want in ["ZoomX=2 ", "Pan=-1920 ", "Tilt=-1080 ", "RotationAngle=-90 ", "Opacity=40 ", "AudioVolume=-6", "Scaling=2", "link 2", "track video2false"] {
+        assert!(log.contains(want), "{want}: {log}");
+    }
     let m = &f.rs.call("timeline", json!({})).unwrap()["markers"];
     assert_eq!((m[0]["at"].as_f64(), m[0]["color"].as_str(), m[0]["name"].as_str(), m.as_array().unwrap().len()), (Some(1.0), Some("Red"), Some("drop"), 1));
-    // Again: another file, another timeline.
-    let again = timeline_push::to_resolve(&mut fc, &f.rs, Some("Essai"), &out).unwrap();
-    assert_eq!(again.timeline, "Essai");
-    assert_ne!(again.file, s.file);
-    assert_eq!(calls(&log, "file.exportFcpxml").len(), 2);
+    // Again: another timeline, and no file left.
+    assert_eq!(timeline_push::to_resolve(&mut fc, &f.rs, Some("Essai"), &out).unwrap().timeline, "Essai");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     assert_eq!(f.rs.call("status", json!({})).unwrap()["timelines"], json!(["Montage", "Montage 2", "Essai"]));
     f.stop();
 }

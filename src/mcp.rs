@@ -99,7 +99,7 @@ impl Server {
                 json!({"ids": ids, "one_comp": {"type": "boolean", "description": "All clips in one comp, each at its place, for effects across cuts"}}), &[]),
             tool("effectcraft_to_resolve", false, "Renders an EffectCraft comp and lays it above its original clips in Resolve, on a new track; sent again, the clip already there plays the new render. Long renders go on in the background: follow with transfer_status.",
                 json!({"comp": {"type": "string", "description": "Name or id; default: the active comp"}, "at": {"type": "number", "description": "Another position"}, "alpha": {"type": "boolean", "description": "Keep transparency"}}), &[]),
-            tool("filmcraft_to_resolve", false, "Sends the active FilmCraft sequence to Resolve as a new timeline, every clip separate (cuts, speed, position, opacity, volume, markers), then compares both and lists what differs. Existing timelines are left alone. Titles and effects do not go through.",
+            tool("filmcraft_to_resolve", false, "Sends the active FilmCraft sequence to Resolve as a new timeline, every clip separate (cuts, speed, zoom, position, rotation, opacity, volume, markers), then compares both and lists what differs. Existing timelines are left alone. Titles, effects, keyframes and transitions stay behind and are listed.",
                 json!({"name": {"type": "string", "description": "Timeline name; default: the sequence's"}}), &[]),
             tool("transfer_status", true, "Progress or result of the last effectcraft_to_resolve.", json!({}), &[]),
         ];

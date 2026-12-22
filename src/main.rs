@@ -121,7 +121,7 @@ enum ResolveCmd {
         /// Name of the timeline (default: the sequence's).
         #[arg(long)]
         name: Option<String>,
-        /// Folder for the FCPXML file.
+        /// Folder FilmCraft may write in, for a file craftlink reads then removes.
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -196,8 +196,8 @@ fn run_resolve(cmd: ResolveCmd, ec: &Target, fc: impl FnOnce() -> anyhow::Result
             for d in s.differences {
                 println!("  different: {d}");
             }
-            for w in s.not_written {
-                println!("  from FilmCraft: {w}");
+            for w in s.left_behind {
+                println!("  left behind: {w}");
             }
         }
         ResolveCmd::FromEc { comp, at, alpha, out } => {

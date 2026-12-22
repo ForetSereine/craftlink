@@ -30,10 +30,14 @@ function Item:GetClipColor() return self.color or "" end
 function Item:SetClipColor(c) self.color = c; return true end
 function Item:GetSourceStartFrame() return self.s0 end
 function Item:GetSourceEndFrame() return self.s1 end
-function Item:SetProperties(p) for k, v in pairs(p) do if k == "ZoomX" then self.zoom = v else return false end end return true end
+function Item:SetProperties(p) for k, v in pairs(p) do if k == "Nope" or k == "AudioPan" then return false end LOG[#LOG + 1] = string.format("%s=%.4g", k, tonumber(v) or 0) end return true end
 if SPEED_API then
   function Item:GetSpeed() return { Percentage = self.speed or 100 } end
-  function Item:SetSpeed(o) self.speed = o.Percentage; return true end
+  function Item:SetSpeed(o)
+    if o.RippleTimeline then self.dur = math.floor(self.dur * (self.speed or 100) / math.abs(o.Percentage) + 0.5) end
+    self.speed = o.Percentage
+    return true
+  end
 end
 
 local ROOT = folder({ name = "Master", clips = {}, subs = {} })
@@ -43,7 +47,7 @@ function Pool:SetCurrentFolder(f) current = f; return true end
 function Pool:AddSubFolder(f, name) local n = folder({ name = name, clips = {}, subs = {} }); f.subs[#f.subs + 1] = n; return n end
 function Pool:ImportMedia(paths)
   if paths[1]:find("missing") then return {} end
-  local m = media({ id = newid(), props = { ["File Path"] = paths[1], FPS = paths[1]:find("rife") and 240 or FPS, Frames = "2400", Type = "Video", Start = "0", Resolution = "1920x1080" } })
+  local m = media({ id = newid(), props = { ["File Path"] = paths[1], FPS = paths[1]:find("rife") and 240 or FPS, Frames = paths[1]:find("short") and "120" or "2400", Type = "Video", Start = "0", Resolution = "1920x1080" } })
   current.clips[#current.clips + 1] = m
   return { m }
 end
@@ -60,20 +64,13 @@ function Pool:AppendToTimeline(l)
   return { it }
 end
 
--- Stands for the FCPXML import: the mock FilmCraft writes one clip per line instead.
 local LIST = { T }
-function Pool:ImportTimelineFromFile(path, o)
-  local t = tl({ id = newid(), name = o.timelineName, v = { {}, {} }, a = { {} }, marks = {} })
-  for l in open(path, "rb"):lines() do
-    local kind, track, file, start, dur, s0, s1, speed = l:match("^(%a+)|(%d+)|([^|]+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
-    if not kind then return nil end
-    local m = self:ImportMedia({ file })[1]
-    local list = (kind == "audio" and t.a or t.v)[tonumber(track)]
-    list[#list + 1] = item({ id = newid(), m = m, start = ZERO + start, dur = tonumber(dur), s0 = tonumber(s0), s1 = tonumber(s1), speed = tonumber(speed) })
-  end
-  LIST[#LIST + 1] = t
-  return t
+function Pool:CreateEmptyTimeline(name)
+  LIST[#LIST + 1] = tl({ id = newid(), name = name, v = { {} }, a = { {} }, marks = {} })
+  return LIST[#LIST]
 end
+function Timeline:SetClipsLinked(items) LOG[#LOG + 1] = "link " .. #items; return true end
+function Timeline:SetTrackEnable(k, i, on) LOG[#LOG + 1] = "track " .. k .. i .. tostring(on); return true end
 
 function Timeline:GetName() return self.name end
 function Timeline:GetUniqueId() return self.id end
@@ -115,7 +112,7 @@ function Project:GetRenderJobStatus() return { JobStatus = "Complete", Completio
 
 local P = proj()
 resolve = {
-  GetProductName = function() return "DaVinci Resolve" end, GetVersionString = function() return "21.1.0.17" end, GetCurrentPage = function() return "edit" end,
+  GetProductName = function() return "DaVinci Resolve" end, GetVersionString = function() return "21.1.0.17" end, LOG = LOG, GetCurrentPage = function() return "edit" end,
   IsStudio = function() return false end, OpenPage = function() return true end,
   GetProjectManager = function() return { GetCurrentProject = function() return P end, SaveProject = function() return true end } end,
 }
