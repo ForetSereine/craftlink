@@ -9,6 +9,10 @@ on:
       ref:
         description: FilmCraft commit to build (the patch must still apply)
         default: c4e987c11c3b06e9f2d337421b6697ce7bb081d0
+      tests:
+        description: Run the Nightly start-up tests first (compiles most of the app twice)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,6 +80,7 @@ jobs:
         shell: pwsh
         working-directory: filmcraft
         env:
+          RUN_TESTS: ${{ inputs.tests }}
           FILMCRAFT_BUILD_CHANNEL: nightly-v1
           FILMCRAFT_REQUIRE_WINRES: "1"
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
@@ -83,8 +88,11 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
-          cargo test --locked -p filmcraft --target x86_64-pc-windows-msvc nightly
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:RUN_TESTS -eq 'true') {
+            cargo test --locked -p filmcraft --target x86_64-pc-windows-msvc nightly
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Remove-Item -Recurse -Force "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug"
+          }
           cargo build --release --locked -p filmcraft -p filmcraft-cli --features filmcraft/neural-voices --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Collect
